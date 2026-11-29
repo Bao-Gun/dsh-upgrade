@@ -12,6 +12,9 @@
 import { runBatch, type BatchItem, type BatchSummary } from './batch'
 import { readNdjson } from './ndjson'
 
+/** 本体升级失败的原因分类；与 HostOutcome 共用，面板据此把 reason 映射成红条文案。 */
+export type HostFailureReason = 'busy' | 'http' | 'stream' | 'no-done' | 'network'
+
 export type SessionSnapshot = {
   kind: 'host' | 'plugin'
   running: boolean
@@ -28,6 +31,8 @@ export type SessionSnapshot = {
   names: string[]
   items: Map<string, BatchItem>
   summary: BatchSummary | null
+  /** 本体升级失败的原因（reason + 人话 message）；成功或插件会话为 null。重开面板据此还原红条。 */
+  failure: { reason: HostFailureReason; message: string } | null
 }
 
 export type PluginSessionOptions = {
@@ -82,6 +87,7 @@ function emptySnapshot(kind: 'host' | 'plugin'): SessionSnapshot {
     names: [],
     items: new Map<string, BatchItem>(),
     summary: null,
+    failure: null,
   }
 }
 
@@ -218,8 +224,12 @@ export const PHASE_LABELS: Record<string, string> = {
   rollback: '回滚',
 }
 
-/** 本体进度条按这个顺序折算百分比；与面板一致，别两处清单漂移。 */
-export const HOST_PHASES: readonly string[] = ['backup', 'precheck', 'install', 'verify', 'restart', 'done']
+/**
+ * 本体进度条按这个顺序折算百分比；与服务端 upgrade.ts 的 emit 顺序一致
+ * （precheck → backup → install → verify → done，从不 emit restart），别照直觉补 restart：
+ * 那会让进度从 33% 倒退到 17%，且 83% 永不出现（R61）。
+ */
+export const HOST_PHASES: readonly string[] = ['precheck', 'backup', 'install', 'verify', 'done']
 
 export function phaseLabel(phase: string): string {
   const label = PHASE_LABELS[phase]
@@ -241,7 +251,7 @@ export type HostSessionOptions = {
 
 export type HostOutcome =
   | { ok: true }
-  | { ok: false; reason: 'busy' | 'http' | 'stream' | 'no-done' | 'network'; message: string }
+  | { ok: false; reason: HostFailureReason; message: string }
 
 const HOST_UPGRADE_PATH = '/dsh-upgrade/api/upgrade'
 const HOST_HEADERS: Record<string, string> = { 'x-dsh-upgrade': '1' }
@@ -327,7 +337,7 @@ export function startHostSession(doc: Document, options: HostSessionOptions): Pr
       })
     } catch (error) {
       const message = messageOf(error, '升级请求失败，请检查网络后重试')
-      finish({ success: false })
+      finish({ success: false, failure: { reason: 'network', message } })
       return { ok: false, reason: 'network', message }
     }
 
@@ -341,15 +351,13 @@ export function startHostSession(doc: Document, options: HostSessionOptions): Pr
       const code = isRecord(body) ? asString(body.code) : ''
       const message = isRecord(body) ? asString(body.message) : ''
       if (response.status === 409 || code === 'BUSY') {
-        finish({ success: false })
-        return { ok: false, reason: 'busy', message: message !== '' ? message : '已有一轮升级在进行' }
+        const busyMessage = message !== '' ? message : '已有一轮升级在进行'
+        finish({ success: false, failure: { reason: 'busy', message: busyMessage } })
+        return { ok: false, reason: 'busy', message: busyMessage }
       }
-      finish({ success: false })
-      return {
-        ok: false,
-        reason: 'http',
-        message: message !== '' ? message : '升级请求失败（HTTP ' + response.status + '）',
-      }
+      const httpMessage = message !== '' ? message : '升级请求失败（HTTP ' + response.status + '）'
+      finish({ success: false, failure: { reason: 'http', message: httpMessage } })
+      return { ok: false, reason: 'http', message: httpMessage }
     }
 
     let sawDone = false
@@ -375,17 +383,18 @@ export function startHostSession(doc: Document, options: HostSessionOptions): Pr
       })
     } catch (error) {
       const message = messageOf(error, '升级进度读到一半断了，请刷新后确认结果')
-      finish({ success: false })
+      finish({ success: false, failure: { reason: 'stream', message } })
       return { ok: false, reason: 'stream', message }
     }
 
     if (failure !== null) {
-      finish({ success: false })
+      finish({ success: false, failure: { reason: 'no-done', message: failure } })
       return { ok: false, reason: 'no-done', message: failure }
     }
     if (!sawDone) {
-      finish({ success: false })
-      return { ok: false, reason: 'no-done', message: '升级没有正常结束，请刷新后确认结果' }
+      const message = '升级没有正常结束，请刷新后确认结果'
+      finish({ success: false, failure: { reason: 'no-done', message } })
+      return { ok: false, reason: 'no-done', message }
     }
 
     snapshot.lines.push('已升级到 ' + options.target)

@@ -100,7 +100,7 @@ describe('本体会话', () => {
   const start = (doc: Document, response: Response) =>
     startHostSession(doc, { target: '2.0.0', fetch: (async () => response) as unknown as typeof fetch, base: '' })
 
-  test('阶段推进：backup 17%、未知阶段 null、done 100% 且行里有「已升级到」', async () => {
+  test('阶段推进：backup 40%、未知阶段 null、done 100% 且行里有「已升级到」', async () => {
     const doc = newDoc()
     const stream = controlled()
     const run = start(doc, stream.response)
@@ -109,7 +109,7 @@ describe('本体会话', () => {
     expect(sessionSnapshot(doc)?.percent).toBeNull()
     stream.push('{"phase":"backup","message":"正在备份"}')
     await new Promise((r) => setTimeout(r, 0))
-    expect(sessionSnapshot(doc)?.percent).toBe(17)
+    expect(sessionSnapshot(doc)?.percent).toBe(40)
     stream.push('{"phase":"done","done":true}')
     stream.close()
     expect(await run).toEqual({ ok: true })

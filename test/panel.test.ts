@@ -1653,11 +1653,11 @@ describe('本体升级的 NDJSON 进度', () => {
 
     await waitFor(() => stream !== null)
     push('{"phase":"backup","message":"正在备份"}\n')
-    // backup 是第 1/6 个阶段：17%。阶段名与顺序取自 PHASE_LABELS，不另抄一份。
-    await waitFor(() => fillOf() === '17%')
+    // 服务端 emit 顺序 precheck→backup→install→verify→done，backup 是第 2/5 段：40%（R61）。
+    await waitFor(() => fillOf() === '40%')
 
     push('{"phase":"install"}\n')
-    await waitFor(() => fillOf() === '50%')
+    await waitFor(() => fillOf() === '60%')
 
     push('{"phase":"done","done":true}\n')
     await waitFor(() => fillOf() === '100%')
@@ -1896,6 +1896,78 @@ describe('本体升级的 NDJSON 进度', () => {
     expect(textOf('.dshu-progress')).not.toContain('重启预检完成')
     expect(callsTo(calls, 'POST', '/dsh-restart/api/restart')).toHaveLength(0)
 
+    closePanel()
+  })
+})
+
+describe('本体升级：关掉面板再打开', () => {
+  test('升级中关掉面板，重开能看到已有的进度行、进度条接着走', async () => {
+    let stream: ReturnType<typeof controlledStream> | null = null
+    serve({
+      ...fullRoutes(),
+      'POST /dsh-upgrade/api/upgrade': () => { stream = controlledStream(); return stream.response },
+      'GET /dsh-restart/api/status': () => jsonResponse({ code: 'NOT_FOUND' }, 404),
+    })
+    const live = (): ReturnType<typeof controlledStream> => {
+      if (stream === null) throw new Error('还没发升级请求')
+      return stream
+    }
+    await openPanel(document)
+    upgradeButton()?.click()
+    await waitFor(() => stream !== null)
+    live().push('{"phase":"backup","message":"正在备份"}\n')
+    await waitFor(() => textOf('.dshu-progress').includes('正在备份'))
+
+    closePanel()
+    live().push('{"phase":"install"}\n')
+    await openPanel(document)
+    await waitFor(() => textOf('.dshu-progress').includes('安装'))
+    expect(textOf('.dshu-progress')).toContain('正在备份')
+
+    live().push('{"phase":"done","done":true}\n')
+    live().close()
+    await waitFor(() => noticeText().includes('需手动重启'))
+    expect(textOf('.dshu-progress')).toContain('已升级到 0.2.3-alpha.2')
+    closePanel()
+  })
+
+  test('升级已成功但当时面板关着：重开提示已升级 + 可重启按钮', async () => {
+    serve({
+      ...fullRoutes(),
+      'POST /dsh-upgrade/api/upgrade': () => streamResponse(['{"phase":"done","done":true}\n']),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+    })
+    await openPanel(document)
+    upgradeButton()?.click()
+    await waitFor(() => noticeText().includes('需手动重启') || document.querySelector('.dshu-restart')?.hasAttribute('hidden') === false)
+    closePanel()
+
+    await openPanel(document)
+    await waitFor(() => document.querySelector<HTMLButtonElement>('.dshu-restart')?.hidden === false)
+    expect(noticeText()).toContain('已升级到 0.2.3-alpha.2')
+    expect(textOf('.dshu-progress')).toContain('已升级到 0.2.3-alpha.2')
+    closePanel()
+  })
+
+  test('升级失败（流断）重开仍能看到红条原因', async () => {
+    const stream = controlledStream()
+    serve({
+      ...fullRoutes(),
+      'POST /dsh-upgrade/api/upgrade': () => stream.response,
+      'GET /dsh-restart/api/status': () => jsonResponse({}, 404),
+    })
+    await openPanel(document)
+    upgradeButton()?.click()
+    await waitFor(() => stream !== null)
+    stream.push('{"phase":"install"}\n')
+    await waitFor(() => textOf('.dshu-progress').includes('安装'))
+    stream.close()
+    await waitFor(() => errorBar() !== null)
+    closePanel()
+
+    await openPanel(document)
+    await waitFor(() => errorBar() !== null)
+    expect(errorBar()?.textContent ?? '').toContain('没有正常结束')
     closePanel()
   })
 })

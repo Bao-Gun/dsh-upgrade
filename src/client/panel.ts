@@ -18,12 +18,12 @@ import {
   type BatchSummary,
 } from './batch'
 import {
-  HOST_PHASES,
   acknowledgeSession,
   onSessionChange,
-  phaseLabel,
   sessionSnapshot,
+  startHostSession,
   startPluginSession,
+  type HostFailureReason,
 } from './session'
 import { readNdjson } from './ndjson'
 import { fetchPluginUpdates, type PluginUpdate, type PluginUpdates } from './market'
@@ -56,7 +56,6 @@ const STYLE_ID = 'dshu-panel-style'
 const STATUS_PATH = '/dsh-upgrade/api/status'
 const CHECK_PATH = '/dsh-upgrade/api/check'
 const RELEASES_PATH = '/dsh-upgrade/api/releases'
-const UPGRADE_PATH = '/dsh-upgrade/api/upgrade'
 const PLUGIN_VERSION_PATH = '/dsh-upgrade/api/plugin-version'
 
 const RESTART_STATUS_PATH = '/dsh-restart/api/status'
@@ -216,6 +215,8 @@ type View = {
   closed: boolean
   /** 订阅升级会话的退订函数；面板关闭时退订，避免关掉后还往旧视图里画。 */
   subscription: (() => void) | null
+  /** 本体成功还原时只提示 / 探一次重启入口，别被 acknowledge 的二次通知重复触发。 */
+  hostRestartOffered: boolean
   previousOverflow: string
   focusBefore: Element | null
   onKeydown: (event: KeyboardEvent) => void
@@ -356,31 +357,6 @@ function releaseTitle(release: Release): string {
   return parts.join(' · ')
 }
 
-function errorTextOf(value: unknown): string {
-  if (typeof value === 'string' && value !== '') return value
-  if (isRecord(value)) {
-    const message = asString(value.message)
-    if (message !== '') return message
-    const code = asString(value.code)
-    if (code !== '') return code
-  }
-  return '升级失败'
-}
-
-function failureTextOf(event: Record<string, unknown>): string {
-  if (event.error !== undefined && event.error !== null) return errorTextOf(event.error)
-  const message = asString(event.message)
-  return message !== '' ? message : '升级失败'
-}
-
-async function readJsonBody(response: Response): Promise<unknown> {
-  try {
-    return await response.json()
-  } catch {
-    return null
-  }
-}
-
 type JsonReply = { ok: boolean, status: number, body: unknown }
 
 async function requestJson(f: typeof fetch, url: string, init?: RequestInit): Promise<JsonReply> {
@@ -496,6 +472,7 @@ function buildView(doc: Document, options: PanelOptions): View {
     token: 1,
     closed: false,
     subscription: null,
+    hostRestartOffered: false,
     previousOverflow: '',
     focusBefore: doc.activeElement,
     onKeydown: () => {},
@@ -646,6 +623,24 @@ function setNotice(view: View, text: string): void {
   view.notice.textContent = text
 }
 
+/** 本体失败 reason → 文案；message 有内容时优先用它（服务端给的具体原因）。 */
+function hostFailureText(reason: HostFailureReason, message: string): string {
+  if (reason === 'busy') return message !== '' ? message : '已有一轮升级在进行'
+  if (reason === 'network') return '升级请求失败，请检查网络后重试'
+  if (reason === 'stream') return '升级进度读到一半断了，请刷新后确认结果'
+  if (reason === 'no-done') return message !== '' ? message : '升级没有正常结束，请刷新后确认结果'
+  return message !== '' ? message : '升级请求失败'
+}
+
+/** 本体失败统一出口：busy 是「另有一轮在跑」，落到提示；其余落到红条。 */
+function showHostFailure(view: View, failure: { reason: HostFailureReason; message: string }): void {
+  if (failure.reason === 'busy') {
+    setNotice(view, hostFailureText('busy', failure.message))
+    return
+  }
+  showError(view, hostFailureText(failure.reason, failure.message))
+}
+
 /** 面板重查或开始本体升级时，没确认完的重启意图作废，免得更晚一次点击直接重启。 */
 function disarmRestart(view: View): void {
   view.restartArmedAt = null
@@ -657,25 +652,6 @@ function disarmRestart(view: View): void {
 function resetProgress(view: View): void {
   view.progress.textContent = ''
   view.progress.hidden = false
-}
-
-function addProgress(view: View, text: string): void {
-  view.progress.hidden = false
-  const line = element(view.doc, 'div', 'dshu-progress-line', text)
-  view.progress.appendChild(line)
-}
-
-/** 阶段未知（比如服务端加了新阶段）就画不确定进度，别报一个假百分比。 */
-function setHostProgress(view: View, phase: string): void {
-  view.hostBar.hidden = false
-  const index = HOST_PHASES.indexOf(phase)
-  if (index < 0) {
-    view.hostBar.setAttribute('data-indeterminate', '')
-    view.hostFill.style.width = ''
-    return
-  }
-  view.hostBar.removeAttribute('data-indeterminate')
-  view.hostFill.style.width = String(Math.round(((index + 1) / HOST_PHASES.length) * 100)) + '%'
 }
 
 function hideHostProgress(view: View): void {
@@ -1184,12 +1160,48 @@ function restoreSession(view: View): void {
     return
   }
   paintHostSession(view)
+  if (
+    !view.upgradeBusy &&
+    !view.hostRestartOffered &&
+    snapshot.finished &&
+    snapshot.success &&
+    snapshot.target !== ''
+  ) {
+    view.hostRestartOffered = true
+    const message = '已升级到 ' + snapshot.target + '，可点「重启 DSH」让新版本生效'
+    setNotice(view, message)
+    void offerRestart(view, view.token, message)
+  }
 }
 
-// Task 5 提供：本体会话快照 → 面板（进度行与阶段条）。本任务先放空函数体 + TODO。
+/**
+ * 本体会话快照 → 面板：用 lines 重建进度行，按 running + percent 画阶段条；
+ * 失败且还没有红条时按 reason 还原原因（重开面板也能看到上一轮为什么挂）。
+ */
 function paintHostSession(view: View): void {
-  void view
-  // TODO(Task 5): 读 sessionSnapshot 重建 .dshu-progress 文本与阶段条。
+  const snapshot = sessionSnapshot(view.doc)
+  if (snapshot === null || snapshot.kind !== 'host') return
+  const doc = view.doc
+  view.progress.textContent = ''
+  view.progress.hidden = snapshot.lines.length === 0
+  for (const line of snapshot.lines) {
+    view.progress.appendChild(element(doc, 'div', 'dshu-progress-line', line))
+  }
+  if (snapshot.running && snapshot.percent !== null) {
+    view.hostBar.hidden = false
+    view.hostBar.removeAttribute('data-indeterminate')
+    view.hostFill.style.width = String(snapshot.percent) + '%'
+  } else if (snapshot.running) {
+    // 还在跑但阶段未知：画不确定进度，不编一个假百分比。
+    view.hostBar.hidden = false
+    view.hostBar.setAttribute('data-indeterminate', '')
+    view.hostFill.style.width = ''
+  } else {
+    hideHostProgress(view)
+  }
+  if (snapshot.finished && !snapshot.success && snapshot.failure !== null && view.error === null) {
+    showHostFailure(view, snapshot.failure)
+  }
 }
 
 /**
@@ -1328,36 +1340,14 @@ async function runHostUpgrade(view: View, token: number): Promise<void> {
   resetProgress(view)
   emitState(view)
 
-  try {
-    const response = await f(joinUrl(base, UPGRADE_PATH), {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { ...HOST_HEADERS, 'content-type': 'application/json' },
-      body: JSON.stringify({ target }),
-    })
-    if (!live(view, token)) return
-
-    if (!response.ok) {
-      const body = await readJsonBody(response)
-      if (!live(view, token)) return
-      const code = isRecord(body) ? asString(body.code) : ''
-      const message = isRecord(body) ? asString(body.message) : ''
-      if (response.status === 409 || code === 'BUSY') {
-        setNotice(view, message !== '' ? message : '已有一轮升级在进行')
-      } else {
-        showError(view, message !== '' ? message : '升级请求失败（HTTP ' + response.status + '）')
-      }
-      finishHostBusy(view)
-      return
-    }
-
-    await consumeUpgrade(view, token, response, target)
-    finishHostBusy(view)
-  } catch {
-    if (!live(view, token)) return
-    showError(view, '升级请求失败，请检查网络后重试')
-    finishHostBusy(view)
+  const outcome = await startHostSession(view.doc, { target, fetch: f, base })
+  finishHostBusy(view)
+  if (!live(view, token)) return
+  if (!outcome.ok) {
+    showHostFailure(view, outcome)
+    return
   }
+  await continueToRestart(view, token, target)
 }
 
 function finishHostBusy(view: View): void {
@@ -1372,49 +1362,6 @@ function finishHostBusy(view: View): void {
     view.upgradeButton.disabled = blocked || !hasNewerTarget(view.survey)
   }
   emitState(view)
-}
-
-async function consumeUpgrade(view: View, token: number, response: Response, target: string): Promise<void> {
-  let sawDone = false
-  let failure: string | null = null
-  try {
-    await readNdjson(response, (event) => {
-      if (!live(view, token)) return
-      const phase = asString(event.phase)
-      const message = asString(event.message)
-      if (phase === 'fail' || (event.error !== undefined && event.error !== null)) {
-        failure = failureTextOf(event)
-        return
-      }
-      if (event.done === true) sawDone = true
-      if (phase !== '') setHostProgress(view, phase)
-      if (phase === 'done') {
-        addProgress(view, phaseLabel('done'))
-        return
-      }
-      addProgress(view, message !== '' ? phaseLabel(phase) + '：' + message : phaseLabel(phase))
-    })
-  } catch {
-    if (!live(view, token)) return
-    hideHostProgress(view)
-    showError(view, '升级进度读到一半断了，请刷新后确认结果')
-    return
-  }
-  if (!live(view, token)) return
-
-  if (failure !== null) {
-    hideHostProgress(view)
-    showError(view, failure)
-    return
-  }
-  if (!sawDone) {
-    hideHostProgress(view)
-    showError(view, '升级没有正常结束，请刷新后确认结果')
-    return
-  }
-
-  addProgress(view, '已升级到 ' + target)
-  await continueToRestart(view, token, target)
 }
 
 /** 预检失败事件里能给人看的原因：阶段名 + 第一条失败说明。 */
@@ -1602,8 +1549,8 @@ async function continueToRestart(view: View, token: number, target: string): Pro
   )
 }
 
-/** 批量升级收工后按 dsh-restart 的可用性决定露不露重启入口。 */
-async function offerRestart(view: View, token: number): Promise<void> {
+/** 批量升级收工后按 dsh-restart 的可用性决定露不露重启入口；message 给可用时的提示换文案。 */
+async function offerRestart(view: View, token: number, message?: string): Promise<void> {
   view.restartButton.hidden = true
   view.restartButton.disabled = false
   view.restartButton.textContent = '重启 DSH'
@@ -1627,7 +1574,7 @@ async function offerRestart(view: View, token: number): Promise<void> {
   if (!live(view, token) || view.batchBusy) return
   if (status.status === 200) {
     view.restartButton.hidden = false
-    setNotice(view, '插件已升级，可点「重启 DSH」让改动生效')
+    setNotice(view, message ?? '插件已升级，可点「重启 DSH」让改动生效')
     return
   }
   if (status.status === 404) {
