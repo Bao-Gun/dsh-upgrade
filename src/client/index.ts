@@ -32,6 +32,8 @@ export function apply(ctx?: ClientContext): void {
   const progressOf = (): EntryProgress | null => {
     const snapshot = sessionSnapshot(doc)
     if (snapshot === null) return null
+    // 409「已有一轮升级在进行」不是失败：面板当蓝色提示，入口也不该画成失败红环。
+    if (snapshot.failure?.reason === 'busy') return null
     if (snapshot.running) return { percent: snapshot.percent, done: false, success: false }
     if (snapshot.finished && !snapshot.acknowledged) {
       return { percent: 100, done: true, success: snapshot.success }

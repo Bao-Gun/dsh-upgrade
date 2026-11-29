@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { closePanel, openPanel, paintBatchItem, probeHasUpdate, type PluginRowView } from '../src/client/panel'
 import { apply } from '../src/client/index'
-import { resetSession } from '../src/client/session'
+import { resetSession, sessionSnapshot } from '../src/client/session'
 
 type Call = { url: string, method: string, headers: Record<string, string>, body: unknown }
 type FakeInit = { method?: string, headers?: Record<string, string>, body?: string | null }
@@ -1697,7 +1697,7 @@ describe('本体升级的 NDJSON 进度', () => {
 
     push('{"phase":"done","done":true}\n')
     await waitFor(() => fillOf() === '100%')
-    // 流不关，consumeUpgrade 就一直等下一行，走不到「已升级」那步。
+    // 流不关，会话读取就一直等下一行，走不到「已升级」那步。
     liveStream().close()
 
     await waitFor(() => noticeText().includes('需手动重启'))
@@ -2280,6 +2280,26 @@ describe('apply 入口', () => {
     closePanel()
     await openPanel(document, { pollIntervalMs: 10 })
     await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress') === null)
+    closePanel()
+    while (cleanups.length > 0) cleanups.pop()?.()
+    resetSession(document)
+  })
+
+  test('本体 409 忙结局：入口不画失败环，回到上箭头', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    const routes = fullRoutes()
+    routes['POST /dsh-upgrade/api/upgrade'] = () => jsonResponse({ code: 'BUSY', message: '已有一轮升级在进行' }, 409)
+    serve(routes)
+
+    const cleanups: Array<() => void> = []
+    apply({ effect: (fn) => { const d = fn() as unknown; if (typeof d === 'function') cleanups.push(d as () => void) } })
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    upgradeButton()?.click()
+    await waitFor(() => sessionSnapshot(document)?.failure?.reason === 'busy')
+    await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress') === null)
+    const entry = document.querySelector<HTMLElement>('.dshu-entry') as HTMLElement
+    expect(entry.querySelector('.dshu-ring-label')?.textContent).not.toBe('!')
     closePanel()
     while (cleanups.length > 0) cleanups.pop()?.()
     resetSession(document)
