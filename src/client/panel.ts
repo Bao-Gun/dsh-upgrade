@@ -14,11 +14,17 @@
 import {
   DEFAULT_POLL_INTERVAL_MS,
   DEFAULT_STALLED_WAIT_MS,
-  runBatch,
   type BatchItem,
   type BatchSummary,
 } from './batch'
-import { HOST_PHASES, phaseLabel } from './session'
+import {
+  HOST_PHASES,
+  acknowledgeSession,
+  onSessionChange,
+  phaseLabel,
+  sessionSnapshot,
+  startPluginSession,
+} from './session'
 import { readNdjson } from './ndjson'
 import { fetchPluginUpdates, type PluginUpdate, type PluginUpdates } from './market'
 
@@ -208,6 +214,8 @@ type View = {
   batchBusy: boolean
   token: number
   closed: boolean
+  /** 订阅升级会话的退订函数；面板关闭时退订，避免关掉后还往旧视图里画。 */
+  subscription: (() => void) | null
   previousOverflow: string
   focusBefore: Element | null
   onKeydown: (event: KeyboardEvent) => void
@@ -487,6 +495,7 @@ function buildView(doc: Document, options: PanelOptions): View {
     batchBusy: false,
     token: 1,
     closed: false,
+    subscription: null,
     previousOverflow: '',
     focusBefore: doc.activeElement,
     onKeydown: () => {},
@@ -551,6 +560,13 @@ function buildView(doc: Document, options: PanelOptions): View {
     void loadHost(view, token, { check: true, force: true })
   })
 
+  // 订阅升级会话：批量进度、重开时的还原都走这一条线；面板关了就退订。
+  // 面板关掉后升级仍在会话里跑——这条订阅只影响「画」，不影响升级本身。
+  view.subscription = onSessionChange(doc, () => {
+    if (view.closed) return
+    restoreSession(view)
+  })
+
   return view
 }
 
@@ -558,6 +574,8 @@ function close(view: View): void {
   if (view.closed) return
   view.closed = true
   view.token += 1
+  view.subscription?.()
+  view.subscription = null
   view.doc.removeEventListener('keydown', view.onKeydown)
   view.overlay.remove()
   view.doc.body.style.overflow = view.previousOverflow
@@ -926,11 +944,13 @@ function createPluginRow(view: View, update: PluginUpdate): PluginRowView {
   root.dataset.name = update.name
   const line = element(doc, 'div', 'dshu-plugin-line')
   const name = element(doc, 'div', 'dshu-plugin-name', update.name)
+  // 会话还原出来的「回声行」没有版本可写：两端都空时版本文字留空，也不挂 title。
+  const empty = update.from === '' && update.to === ''
   const full = update.from + ' → ' + update.to
-  const shown = compactVersion(update.from) + ' → ' + compactVersion(update.to)
+  const shown = empty ? '' : compactVersion(update.from) + ' → ' + compactVersion(update.to)
   const version = element(doc, 'div', 'dshu-plugin-version', shown)
   // 只有被缩短过才挂 title：没缩短时 title 与正文一样，等于噪音。
-  if (shown !== full) version.title = full
+  if (!empty && shown !== full) version.title = full
   line.append(name, version)
   const state = element(doc, 'div', 'dshu-plugin-state')
   const progress = element(doc, 'div', 'dshu-plugin-progress')
@@ -1111,10 +1131,70 @@ function setRestartBusy(view: View, busy: boolean): void {
   emitState(view)
 }
 
+/** 会话还原出来的「回声行」：市场列表里已经没有这个包，但结果得留在屏幕上。 */
+function addEchoRow(view: View, name: string): PluginRowView {
+  const row = createPluginRow(view, { name, from: '', to: '' })
+  view.rows.set(name, row)
+  view.pluginList.appendChild(row.root)
+  return row
+}
+
+/** 插件会话快照 → 面板：跑着画进度，跑完还原结果、汇总与「继续升级」。 */
+function syncPluginSession(view: View): void {
+  const snapshot = sessionSnapshot(view.doc)
+  if (snapshot === null || snapshot.kind !== 'plugin') return
+  for (const item of snapshot.items.values()) {
+    const row = view.rows.get(item.name) ?? addEchoRow(view, item.name)
+    paintBatchItem(row, item)
+  }
+  if (snapshot.running) {
+    setBatchBusy(view, true)
+    return
+  }
+  setBatchBusy(view, false)
+  const summary = snapshot.summary
+  if (summary === null) return
+  const done = new Set(summary.succeeded)
+  if (view.plugins !== null) {
+    view.plugins.updatable = view.plugins.updatable.filter((update) => !done.has(update.name))
+  }
+  view.retryNames = [...summary.failed, ...summary.skipped]
+  paintSummary(view, batchSummaryText(summary))
+  for (const name of summary.skipped) {
+    const row = view.rows.get(name)
+    if (row !== undefined) paintSkipped(row)
+  }
+  paintPluginsHead(view)
+}
+
+/** 重开面板时按会话快照把上一轮（本体或插件）的进度、结果与入口接回来。 */
+function restoreSession(view: View): void {
+  const snapshot = sessionSnapshot(view.doc)
+  if (snapshot === null) return
+  if (snapshot.kind === 'plugin') {
+    syncPluginSession(view)
+    if (
+      !snapshot.running &&
+      snapshot.summary !== null &&
+      snapshot.summary.succeeded.length > 0 &&
+      view.restartButton.hidden
+    ) {
+      void offerRestart(view, view.token)
+    }
+    return
+  }
+  paintHostSession(view)
+}
+
+// Task 5 提供：本体会话快照 → 面板（进度行与阶段条）。本任务先放空函数体 + TODO。
+function paintHostSession(view: View): void {
+  void view
+  // TODO(Task 5): 读 sessionSnapshot 重建 .dshu-progress 文本与阶段条。
+}
+
 /**
- * 「全部升级」：先把这一轮真要跑的每一行清成 pending，再串行跑。
- * 只清名单里的行——「继续升级」只重跑失败 / 跳过的包，上一轮已升级的行要留在屏幕上。
- * 事件只改对应名字的那一行；面板关了就停手，剩下的包由 runBatch 记成 skipped。
+ * 「全部升级」：只负责发起。逐行 pending、跑完的摘表 / 汇总 / skipped / 重启入口
+ * 都由会话订阅（restoreSession → syncPluginSession）完成——面板关掉剩下的包照跑。
  */
 async function startBatch(view: View): Promise<void> {
   if (view.batchBusy || view.upgradeBusy || view.restartRunning) return
@@ -1123,55 +1203,28 @@ async function startBatch(view: View): Promise<void> {
   // 「继续升级」只重试上一轮没升成的包；没有待重试的就按整张可更新表跑。
   const names = view.retryNames.length > 0 ? view.retryNames.slice() : plugins.updatable.map((update) => update.name)
   if (names.length === 0) return
-  const token = view.token
-  for (const name of names) {
-    const row = view.rows.get(name)
-    if (row === undefined) continue
-    paintBatchItem(row, { name, state: 'pending', percent: null, detail: null, message: null, unavailable: false })
-  }
+  // 清场：上一轮的汇总与重启入口先收回去；这一轮跑完再按会话快照重画。
   setBatchBusy(view, true)
   view.pluginSummary.hidden = true
   view.pluginSummary.textContent = ''
-  // 上一轮露出来的重启入口先收回去；这一轮跑完再按 dsh-restart 的可用性决定。
   view.restartButton.hidden = true
   view.restartButton.disabled = false
   disarmRestart(view)
-
-  let summary: BatchSummary
   try {
-    summary = await runBatch(names, fetchOf(view.doc), view.options.apiBase ?? '', {
+    // 会话建快照时会同步 notify 一次（每包 pending），订阅者顺手把上一轮残留清干净。
+    await startPluginSession(view.doc, {
+      names,
+      fetch: fetchOf(view.doc),
+      base: view.options.apiBase ?? '',
       pollIntervalMs: view.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
       stalledWaitMs: view.options.stalledWaitMs ?? DEFAULT_STALLED_WAIT_MS,
-      cancelled: () => view.closed,
-      onEvent: (event) => {
-        if (!live(view, token)) return
-        const row = view.rows.get(event.item.name)
-        if (row !== undefined) paintBatchItem(row, event.item)
-      },
     })
   } catch (error) {
-    // runBatch 的契约是不抛异常；真抛了也不能把红条甩到底栏——失败原因留在汇总行。
-    if (!live(view, token)) return
+    // startPluginSession 一般不会抛；真抛了也不能把红条甩到底栏——失败原因留在汇总行。
+    if (!live(view, view.token)) return
     setBatchBusy(view, false)
     paintSummary(view, '升级中断：' + (error instanceof Error && error.message !== '' ? error.message : '未知原因'))
-    return
   }
-  if (!live(view, token)) return
-  // 升成的包从「可更新」表里摘掉：标题数字、按钮显隐都以这张表为准。
-  const done = new Set(summary.succeeded)
-  if (done.size > 0) {
-    plugins.updatable = plugins.updatable.filter((update) => !done.has(update.name))
-  }
-  // 失败和跳过的都还能重试；「继续升级」只碰这些，不再动已经升好的。
-  view.retryNames = [...summary.failed, ...summary.skipped]
-  setBatchBusy(view, false)
-  paintSummary(view, batchSummaryText(summary))
-  for (const name of summary.skipped) {
-    const row = view.rows.get(name)
-    if (row !== undefined) paintSkipped(row)
-  }
-  paintPluginsHead(view)
-  if (summary.succeeded.length > 0) await offerRestart(view, token)
 }
 
 /** 汇总行：空文案就收起，不占一条空缝。 */
@@ -1607,6 +1660,11 @@ export async function openPanel(doc: Document, opts: PanelOptions = {}): Promise
     await Promise.all([loadHost(view, token, 'status'), loadPlugins(view, token)])
   } catch {
     if (live(view, token)) showError(view, '加载升级信息失败，请刷新后重试')
+  }
+  // 首屏画完后按会话快照把上一轮的进度 / 结果接回来；接上即视为用户已确认结果。
+  if (live(view, token)) {
+    restoreSession(view)
+    acknowledgeSession(view.doc)
   }
 }
 

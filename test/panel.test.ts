@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { closePanel, openPanel, paintBatchItem, probeHasUpdate, type PluginRowView } from '../src/client/panel'
 import { apply } from '../src/client/index'
+import { resetSession } from '../src/client/session'
 
 type Call = { url: string, method: string, headers: Record<string, string>, body: unknown }
 type FakeInit = { method?: string, headers?: Record<string, string>, body?: string | null }
@@ -305,7 +306,10 @@ function textOf(selector: string): string {
 }
 
 afterEach(() => {
+  // 顺序固定：先关面板，再清这个 document 上的升级会话——
+  // 会话按 Document 记账，jsdom 一个文件共用一个 document，不清会串到下一个用例。
   closePanel()
+  resetSession(document)
   vi.useRealTimers()
   vi.unstubAllGlobals()
   for (const style of Array.from(document.querySelectorAll('style'))) style.remove()
@@ -884,11 +888,10 @@ describe('全部升级', () => {
     closePanel()
   })
 
-  test('批量进行中关面板：剩下的包不再发请求，也不抛错', async () => {
+  test('批量进行中关面板：剩下的包继续升，也不抛错', async () => {
     const calls = serve(batchRoutes({
       packages: ['a', 'b'],
-      // 第一个包成功那一刻就关面板：批量循环在同一串微任务里立刻会去起第二个包，
-      // 从 DOM 外面等「已升级」再关是来不及的。
+      // 第一个包第一次轮询时关面板：升级会话不随面板关闭而停，剩下的包照跑。
       onPoll: (name, index) => {
         if (name === 'a' && index === 0) closePanel()
       },
@@ -897,9 +900,8 @@ describe('全部升级', () => {
 
     document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
     await waitFor(() => callsTo(calls, 'POST', '/dsh-market/api/v1/updates').length >= 1)
-    await new Promise((resolve) => setTimeout(resolve, 40))
-
-    expect(callsTo(calls, 'POST', '/dsh-market/api/v1/updates')).toHaveLength(1)
+    // 关掉面板后会话继续跑完 a，再串行起 b：第二个 POST 仍会出现，且不抛错。
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-market/api/v1/updates').length === 2)
     expect(document.querySelector('.dshu-overlay')).toBeNull()
   })
 
@@ -1047,6 +1049,113 @@ describe('全部升级', () => {
     upgradeButton()?.click()
     // runHostUpgrade 在第一个 await 之前就把忙态置上了。
     expect(document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.disabled).toBe(true)
+    closePanel()
+  })
+})
+
+describe('插件批量：关掉再打开', () => {
+  test('升级中点 × 关掉面板，剩下的包继续升', async () => {
+    const steps: Record<string, OperationStep[]> = { a: [{ state: 'running', percent: 10 }] }
+    const calls = serve(batchRoutes({ packages: ['a', 'b'], steps }))
+    await openPanel(document, { pollIntervalMs: 10 })
+
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-market/api/v1/updates').length === 1)
+    closePanel()
+
+    // 面板关掉后 a 的会话继续跑到成功，串行队列接着起 b：第二个 POST 必须出现。
+    steps['a']?.push({ state: 'succeeded' })
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-market/api/v1/updates').length === 2)
+  })
+
+  test('批量跑着重新打开面板：还在「升级中…」，本体入口也按住', async () => {
+    const steps: Record<string, OperationStep[]> = { a: [{ state: 'running', percent: 10 }] }
+    const calls = serve({
+      ...batchRoutes({ packages: ['a'], steps }),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+    })
+    await openPanel(document, { pollIntervalMs: 10 })
+
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-market/api/v1/updates').length === 1)
+    closePanel()
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    const button = document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')
+    await waitFor(() => button?.textContent === '升级中…')
+    expect(button?.disabled).toBe(true)
+    expect(upgradeButton()?.disabled).toBe(true)
+    expect(document.querySelector<HTMLElement>('[data-name="a"] .dshu-bar')?.hidden).toBe(false)
+    closePanel()
+  })
+
+  test('跑完后重开：已升级行、汇总、继续升级、重启入口都在', async () => {
+    serve({
+      ...batchRoutes({
+        packages: ['a', 'b'],
+        steps: {
+          a: [{ state: 'succeeded' }],
+          b: [{ state: 'failed', failure: { code: 'INSTALL_FAILED', message: '磁盘写满' } }],
+        },
+      }),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+    })
+    await openPanel(document, { pollIntervalMs: 10 })
+
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.textContent === '继续升级')
+    closePanel()
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(
+      () =>
+        document.querySelector('[data-name="a"] .dshu-plugin-state')?.textContent === '已升级' &&
+        (document.querySelector('[data-name="b"] .dshu-plugin-state')?.textContent ?? '').includes('磁盘写满'),
+    )
+    expect(document.querySelector('.dshu-plugin-summary')?.textContent ?? '').toContain('1 个已升级')
+    expect(document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.textContent).toBe('继续升级')
+    await waitFor(() => document.querySelector<HTMLButtonElement>('.dshu-restart')?.hidden === false)
+    closePanel()
+  })
+
+  test('重开时市场列表已不含刚升好的包，仍留一行「已升级」', async () => {
+    const routes = batchRoutes({
+      packages: ['a', 'b'],
+      steps: { a: [{ state: 'succeeded' }], b: [{ state: 'succeeded' }] },
+    })
+    routes['GET /dsh-restart/api/status'] = () => jsonResponse({ ok: true, health: true, port: 3080 })
+    serve(routes)
+    await openPanel(document, { pollIntervalMs: 10 })
+
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => (document.querySelector('.dshu-plugin-summary')?.textContent ?? '').includes('2 个已升级'))
+    closePanel()
+
+    // 市场列表已经不列刚升好的包：会话快照仍要给它补一行「已升级」。
+    routes['GET /dsh-market/api/v1/updates/summary'] = () =>
+      jsonResponse({
+        schema: 1,
+        checked: 1,
+        packages: [{ name: 'b', source: 'npm', installedVersion: '1.0.0', latestVersion: '1.1.0' }],
+      })
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => document.querySelector('[data-name="a"] .dshu-plugin-state')?.textContent === '已升级')
+    closePanel()
+  })
+
+  test('市场摘要挂了，重开仍显示上一轮结果', async () => {
+    const routes = batchRoutes({ packages: ['a'], steps: { a: [{ state: 'succeeded' }] } })
+    serve(routes)
+    await openPanel(document, { pollIntervalMs: 10 })
+
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => (document.querySelector('.dshu-plugin-summary')?.textContent ?? '').includes('1 个已升级'))
+    closePanel()
+
+    routes['GET /dsh-market/api/v1/updates/summary'] = () => jsonResponse({ code: 'BOOM', message: '挂了' }, 503)
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => document.querySelector('[data-name="a"] .dshu-plugin-state')?.textContent === '已升级')
+    expect(document.querySelector('.dshu-plugin-summary')?.textContent ?? '').toContain('1 个已升级')
     closePanel()
   })
 })
