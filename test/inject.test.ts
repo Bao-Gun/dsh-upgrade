@@ -386,6 +386,7 @@ describe('入口图标三态（箭头 / 进度环 / 结果）', () => {
     const entry = entryNodes()[0] as HTMLElement
     expect(entry.querySelector<SVGElement>('.dshu-ring')?.hasAttribute('hidden')).toBe(false)
     expect(entry.querySelector<SVGElement>('.dshu-glyph')?.hasAttribute('hidden')).toBe(false)
+    expect(entry.querySelector('.dshu-dot')?.hasAttribute('hidden')).toBe(false)
     unmount()
   })
 
@@ -397,6 +398,7 @@ describe('入口图标三态（箭头 / 进度环 / 结果）', () => {
     expect(entry.querySelector<SVGElement>('.dshu-ring')?.hasAttribute('hidden')).toBe(false)
     expect(entry.querySelector<SVGElement>('.dshu-glyph')?.hasAttribute('hidden')).toBe(true)
     expect(entry.querySelector('.dshu-ring-label')?.textContent).toBe('42')
+    expect(entry.querySelector('.dshu-dot')?.hasAttribute('hidden')).toBe(true)
     expect(entry.getAttribute('data-progress-state')).toBe('running')
     unmount()
   })

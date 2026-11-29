@@ -33,6 +33,8 @@ const STYLE_TEXT = [
   // 红点钉在按钮右上角，不要压在圆环上：往角外挪一点，用背景色描边把它和环分开。
   '.dshu-entry .dshu-dot{display:none;position:absolute;top:-2px;right:-2px;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-error-primary,#e5484d);box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base,#14161a)}',
   '.dshu-entry[data-has-update] .dshu-dot{display:block}',
+  // 升级/完成有进度环时不再显示红点，免得压在环上。
+  '.dshu-entry .dshu-dot[hidden]{display:none}',
   // 没更新时整颗收起来；这条必须写在 .dshu-entry{display:inline-flex} 之后才压得住它。
   '.dshu-entry[hidden]{display:none}',
   '@keyframes dshu-spin{to{transform:rotate(360deg)}}',
@@ -335,6 +337,7 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
     entry.removeAttribute('data-progress-state')
     const idleLabel = entry.querySelector('.dshu-ring-label')
     if (idleLabel !== null) idleLabel.textContent = ''
+    entry.querySelector('.dshu-dot')?.removeAttribute('hidden')
     setIcon(entry, '.dshu-ring-check', false)
     setIcon(entry, '.dshu-ring-bang', false)
     setIcon(entry, '.dshu-ring-bang-dot', false)
@@ -343,7 +346,8 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
     return
   }
 
-  // 有进度：藏箭头、露环，环内写整数（100 记 ✓，失败记 !）。
+  // 有进度：藏箭头、露环，环内写整数（100 记 ✓，失败记 !）；红点也一起收起。
+  entry.querySelector('.dshu-dot')?.setAttribute('hidden', '')
   ring?.removeAttribute('hidden')
   glyph?.setAttribute('hidden', '')
   entry.setAttribute('data-progress', '1')
