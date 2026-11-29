@@ -217,6 +217,8 @@ type View = {
   subscription: (() => void) | null
   /** 本体成功还原时只提示 / 探一次重启入口，别被 acknowledge 的二次通知重复触发。 */
   hostRestartOffered: boolean
+  /** 重启入口探测在途标记：offerRestart 进入置位、状态请求返回后清除，挡住重开面板时的二次探测。 */
+  restartOffered: boolean
   previousOverflow: string
   focusBefore: Element | null
   onKeydown: (event: KeyboardEvent) => void
@@ -473,6 +475,7 @@ function buildView(doc: Document, options: PanelOptions): View {
     closed: false,
     subscription: null,
     hostRestartOffered: false,
+    restartOffered: false,
     previousOverflow: '',
     focusBefore: doc.activeElement,
     onKeydown: () => {},
@@ -1119,6 +1122,12 @@ function addEchoRow(view: View, name: string): PluginRowView {
 function syncPluginSession(view: View): void {
   const snapshot = sessionSnapshot(view.doc)
   if (snapshot === null || snapshot.kind !== 'plugin') return
+  // 市场列表为空时 renderPlugins 会先画「已是最新」占位；会话里有回声行时把它撤掉，
+  // 免得「已是最新」和「a 已升级」两段文字叠成「已是最新a已升级」。
+  if (snapshot.items.size > 0) {
+    const empty = view.pluginList.querySelector('.dshu-plugin-empty')
+    if (empty !== null) empty.remove()
+  }
   for (const item of snapshot.items.values()) {
     const row = view.rows.get(item.name) ?? addEchoRow(view, item.name)
     paintBatchItem(row, item)
@@ -1150,6 +1159,7 @@ function restoreSession(view: View): void {
   if (snapshot.kind === 'plugin') {
     syncPluginSession(view)
     if (
+      !view.restartOffered &&
       !snapshot.running &&
       snapshot.summary !== null &&
       snapshot.summary.succeeded.length > 0 &&
@@ -1551,6 +1561,9 @@ async function continueToRestart(view: View, token: number, target: string): Pro
 
 /** 批量升级收工后按 dsh-restart 的可用性决定露不露重启入口；message 给可用时的提示换文案。 */
 async function offerRestart(view: View, token: number, message?: string): Promise<void> {
+  // 重开面板时 restoreSession 与 acknowledgeSession 的通知会连击同一入口：
+  // 一次探测在途期间置位，状态请求返回后清除，保证这批通知只发一次 status。
+  view.restartOffered = true
   view.restartButton.hidden = true
   view.restartButton.disabled = false
   view.restartButton.textContent = '重启 DSH'
@@ -1558,30 +1571,34 @@ async function offerRestart(view: View, token: number, message?: string): Promis
 
   const f = fetchOf(view.doc)
   const base = view.options.apiBase ?? ''
-  let status: Response
   try {
-    status = await f(joinUrl(base, RESTART_STATUS_PATH), {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { ...RESTART_HEADERS },
-    })
-  } catch {
-    // 查询期间用户可能又开了一轮批量：这时的旧答案不能把按钮塞回面板。
+    let status: Response
+    try {
+      status = await f(joinUrl(base, RESTART_STATUS_PATH), {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { ...RESTART_HEADERS },
+      })
+    } catch {
+      // 查询期间用户可能又开了一轮批量：这时的旧答案不能把按钮塞回面板。
+      if (!live(view, token) || view.batchBusy) return
+      setNotice(view, '插件已升级，连不上 dsh-restart，需手动重启 dsh web 才生效')
+      return
+    }
     if (!live(view, token) || view.batchBusy) return
-    setNotice(view, '插件已升级，连不上 dsh-restart，需手动重启 dsh web 才生效')
-    return
+    if (status.status === 200) {
+      view.restartButton.hidden = false
+      setNotice(view, message ?? '插件已升级，可点「重启 DSH」让改动生效')
+      return
+    }
+    if (status.status === 404) {
+      setNotice(view, '插件已升级，需手动重启 dsh web 才生效')
+      return
+    }
+    setNotice(view, '插件已升级，但重启不可用（HTTP ' + status.status + '），需手动重启 dsh web')
+  } finally {
+    view.restartOffered = false
   }
-  if (!live(view, token) || view.batchBusy) return
-  if (status.status === 200) {
-    view.restartButton.hidden = false
-    setNotice(view, message ?? '插件已升级，可点「重启 DSH」让改动生效')
-    return
-  }
-  if (status.status === 404) {
-    setNotice(view, '插件已升级，需手动重启 dsh web 才生效')
-    return
-  }
-  setNotice(view, '插件已升级，但重启不可用（HTTP ' + status.status + '），需手动重启 dsh web')
 }
 
 /**

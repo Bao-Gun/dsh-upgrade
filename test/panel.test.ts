@@ -1158,6 +1158,42 @@ describe('插件批量：关掉再打开', () => {
     expect(document.querySelector('.dshu-plugin-summary')?.textContent ?? '').toContain('1 个已升级')
     closePanel()
   })
+  test('重开面板时重启入口只探一次 dsh-restart status', async () => {
+    const calls = serve({
+      ...batchRoutes({ packages: ['a'], steps: { a: [{ state: 'succeeded' }] } }),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+    })
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => (document.querySelector('.dshu-plugin-summary')?.textContent ?? '').includes('1 个已升级'))
+    closePanel()
+
+    const before = callsTo(calls, 'GET', '/dsh-restart/api/status').length
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => document.querySelector<HTMLButtonElement>('.dshu-restart')?.hidden === false)
+    // acknowledge 的二次通知若会重复探测，这里就会多出一次；留一拍让它有机会发生。
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(callsTo(calls, 'GET', '/dsh-restart/api/status').length - before).toBe(1)
+    closePanel()
+  })
+
+  test('市场列表为空时，回声行不叠在「已是最新」上', async () => {
+    const routes = batchRoutes({ packages: ['a'], steps: { a: [{ state: 'succeeded' }] } })
+    serve(routes)
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => (document.querySelector('.dshu-plugin-summary')?.textContent ?? '').includes('1 个已升级'))
+    closePanel()
+
+    // 市场列表空了（0 个可更新），会话仍要补一行「已升级」，但不能同时留「已是最新」占位。
+    routes['GET /dsh-market/api/v1/updates/summary'] = () =>
+      jsonResponse({ schema: 1, checked: 0, packages: [] })
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => document.querySelector('[data-name="a"] .dshu-plugin-state')?.textContent === '已升级')
+    expect(document.querySelector('.dshu-plugin-empty')).toBeNull()
+    expect(document.querySelector('.dshu-plugin-list')?.textContent ?? '').not.toContain('已是最新')
+    closePanel()
+  })
 })
 
 describe('全部升级后的重启', () => {
