@@ -94,3 +94,4 @@ dsh plugin --profile web add 'github:Bao-Gun/dsh-upgrade#ab4f8cd461cdf735b758385
 - 2026-11-30 入口闪烁第三处修复：本体无更新、插件摘要未回来时 emitState 跳过不报 false。`lib/client.js` 同批重建。
 - 2026-11-30 升级/完成有进度环时隐藏入口红点（`.dshu-dot[hidden]` 不显示），`lib/client.js` 同批重建。
 - 2026-11-30 升级成功但未点重启前，入口保留完成环（新增 `restarted` 字段与 `markRestartDone`，重启 POST 成功后置位）；`lib/client.js` 同批重建。
+- 2026-11-30 发布 0.3.0：入口图标三态（细环+箭头 / 环+数字 / 绿环勾 / 红环叹号）、红点移角并在有环时隐藏、关面板继续升级、成功未重启前保留完成环、修点按闪烁三源。`lib/client.js` 同批构建。
