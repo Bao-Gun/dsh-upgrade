@@ -36,6 +36,8 @@ const STYLE_TEXT = [
   '.dshu-entry[hidden]{display:none}',
   '@keyframes dshu-spin{to{transform:rotate(360deg)}}',
   '.dshu-glyph[hidden],.dshu-ring[hidden]{display:none}',
+  // 环叠在箭头上、居中：入口是个 28px 方钮，不能把两个 20px 的 svg 并排撑开。
+  '.dshu-entry .dshu-ring{position:absolute;inset:0;margin:auto;pointer-events:none}',
   '.dshu-ring-track{stroke:var(--dsw-alias-border-l2,rgba(0,0,0,.15));fill:none}',
   '.dshu-ring-fill{stroke:var(--dsw-alias-state-business-primary,#4d6bfe);fill:none;stroke-linecap:round;transition:stroke-dashoffset .2s linear}',
   '.dshu-entry[data-progress-state="done"] .dshu-ring-fill{stroke:#2f9e44}',
@@ -116,7 +118,6 @@ function createRing(doc: Document): SVGSVGElement {
   ring.setAttribute('width', '20')
   ring.setAttribute('height', '20')
   ring.setAttribute('aria-hidden', 'true')
-  ring.setAttribute('hidden', '')
 
   const track = doc.createElementNS(SVG_NS, 'circle')
   track.setAttribute('class', 'dshu-ring-track')
@@ -290,12 +291,16 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
   const glyph = entry.querySelector<SVGElement>('.dshu-glyph')
   const ring = entry.querySelector<SVGElement>('.dshu-ring')
 
-  // 没有进度：环收起、箭头露出，别的进度属性一并清掉。
+  // 没有进度：留一个空环（常驻的圆形底座）+ 中间箭头，别的进度属性一并清掉。
   if (progress === null) {
-    ring?.setAttribute('hidden', '')
+    ring?.removeAttribute('hidden')
     glyph?.removeAttribute('hidden')
     entry.removeAttribute('data-progress')
     entry.removeAttribute('data-progress-state')
+    const idleLabel = entry.querySelector('.dshu-ring-label')
+    if (idleLabel !== null) idleLabel.textContent = ''
+    const idleFill = entry.querySelector<SVGElement>('.dshu-ring-fill')
+    if (idleFill !== null) idleFill.setAttribute('stroke-dashoffset', String(2 * Math.PI * 9.5))
     return
   }
 

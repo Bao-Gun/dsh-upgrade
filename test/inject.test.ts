@@ -380,11 +380,11 @@ describe('卸载', () => {
 })
 
 describe('入口图标三态（箭头 / 进度环 / 结果）', () => {
-  test('空闲只露上箭头，环收起', () => {
+  test('空闲：空环常驻 + 中间上箭头', () => {
     document.body.innerHTML = '<div data-slot="sidebar.settings"><div class="footer-row"><div data-slot="settings.launcher"></div><span data-dshm-footer-group></span></div></div>'
     const unmount = mountEntry(document, { onOpen: () => {} })
     const entry = entryNodes()[0] as HTMLElement
-    expect(entry.querySelector<SVGElement>('.dshu-ring')?.hasAttribute('hidden')).toBe(true)
+    expect(entry.querySelector<SVGElement>('.dshu-ring')?.hasAttribute('hidden')).toBe(false)
     expect(entry.querySelector<SVGElement>('.dshu-glyph')?.hasAttribute('hidden')).toBe(false)
     unmount()
   })
@@ -413,7 +413,7 @@ describe('入口图标三态（箭头 / 进度环 / 结果）', () => {
     expect(entry.querySelector('.dshu-ring-label')?.textContent).toBe('!')
     expect(entry.getAttribute('data-progress-state')).toBe('failed')
     setEntryState(document, { hasUpdate: true, busy: false })
-    expect(entry.querySelector<SVGElement>('.dshu-ring')?.hasAttribute('hidden')).toBe(true)
+    expect(entry.querySelector<SVGElement>('.dshu-ring')?.hasAttribute('hidden')).toBe(false)
     expect(entry.hasAttribute('data-progress-state')).toBe(false)
     unmount()
   })
