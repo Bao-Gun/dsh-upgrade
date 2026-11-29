@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { closePanel, openPanel, paintBatchItem, probeHasUpdate, type PluginRowView } from '../src/client/panel'
 import { apply } from '../src/client/index'
-import { resetSession, sessionSnapshot } from '../src/client/session'
+import { markRestartDone, resetSession, sessionSnapshot } from '../src/client/session'
 
 type Call = { url: string, method: string, headers: Record<string, string>, body: unknown }
 type FakeInit = { method?: string, headers?: Record<string, string>, body?: string | null }
@@ -2339,7 +2339,7 @@ describe('apply 入口', () => {
     resetSession(document)
   })
 
-  test('打开面板确认后入口回到上箭头', async () => {
+  test('升级成功但没点重启：重开面板确认后完成环仍留着，重启后才退回箭头', async () => {
     document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
     const routes = batchRoutes({ packages: ['a'], steps: { a: [{ state: 'succeeded' }] } })
     routes['GET /dsh-upgrade/api/status'] = () => jsonResponse(SURVEY_UPDATE)
@@ -2352,6 +2352,10 @@ describe('apply 入口', () => {
     await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress-state') === 'done')
     closePanel()
     await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress-state') === 'done')
+    // 没点重启之前，完成环不许退：升级动作还没算完。
+    expect(document.querySelector('.dshu-entry')?.getAttribute('data-progress')).toBe('1')
+    markRestartDone(document)
     await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress') === null)
     closePanel()
     while (cleanups.length > 0) cleanups.pop()?.()

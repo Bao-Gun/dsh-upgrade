@@ -33,3 +33,4 @@
 - R59 之后旧的「关面板只停队列 / `cancelled:()=>view.closed`」说法作废 → `cancelled` 恒 false、关面板整批继续跑，结果照常写回会话（`src/client/session.ts`）；第 10 条那套「关面板只停队列、马上重开可能撞 `OPERATION_BUSY`」只在更早版本成立，别再照它排查。
 - 入口图标「点一下闪一下」（2026-11-30）：两个来源，都要防。① `openPanel` 首屏的 survey / 插件列表还没回来时不能 emitState（那时 `hasUpdate` 恒为 false，入口会先收起）；② 外壳重渲染把注入的按钮冲掉时，补挂必须放在 MutationObserver 回调里**同步**做，不能等 `requestAnimationFrame` —— 等下一帧会先画出一帧「按钮没了」，人眼就看到闪一下。
 - 入口闪烁第三源（2026-11-30）：本体没更新但插件摘要在路上时，`emitState` 不能报 `hasUpdate=false`（`view.plugins===null` 且 `!hostUpdate` 时直接 return）。本体的 status 通常比市场 summary 快，先到就先按 false 报会把入口收起。
+- 升级成功的完成环什么时候退（2026-11-30）：不是打开面板确认就退，而是要点过重启（`runRestartChain` 的 POST restart 成功后 `markRestartDone`）。否则用户升级完但没重启，图标已经变回箭头，看起来「升级动作没完成图标却没了」。失败态仍按 acknowledged 退。

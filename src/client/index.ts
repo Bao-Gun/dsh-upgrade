@@ -35,8 +35,13 @@ export function apply(ctx?: ClientContext): void {
     // 409「已有一轮升级在进行」不是失败：面板当蓝色提示，入口也不该画成失败红环。
     if (snapshot.failure?.reason === 'busy') return null
     if (snapshot.running) return { percent: snapshot.percent, done: false, success: false }
-    if (snapshot.finished && !snapshot.acknowledged) {
-      return { percent: 100, done: true, success: snapshot.success }
+    // 成功但还没点重启：升级动作没算完，完成环一直留着（打开面板也不退）。
+    if (snapshot.finished && snapshot.success && !snapshot.restarted) {
+      return { percent: 100, done: true, success: true }
+    }
+    // 失败：看过结果就退回箭头。
+    if (snapshot.finished && !snapshot.success && !snapshot.acknowledged) {
+      return { percent: 100, done: true, success: false }
     }
     return null
   }

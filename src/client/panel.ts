@@ -20,6 +20,7 @@ import {
 import {
   acknowledgeSession,
   isSessionRunning,
+  markRestartDone,
   onSessionChange,
   sessionSnapshot,
   startHostSession,
@@ -1582,6 +1583,8 @@ async function runRestartChain(
     return
   }
   setNotice(view, successText)
+  // 重启已经发出去：允许入口把成功环退掉（页面马上会重载，会话也随之没了）。
+  markRestartDone(view.doc)
   // 服务马上要重启、页面随后会被重载：把面板收掉，不留一块点不动的残骸。
   close(view)
 }

@@ -22,8 +22,10 @@ export type SessionSnapshot = {
   percent: number | null
   finished: boolean
   success: boolean
-  /** 用户打开面板确认过结果；入口图标据此从完成环退回箭头。 */
+  /** 用户打开面板确认过结果。失败态据此退回箭头；成功态要先重启过才退。 */
   acknowledged: boolean
+  /** 重启已经点过（POST restart 成功）。升级成功但没重启前，入口一直保留完成环。 */
+  restarted: boolean
   target: string
   /** 本体升级的输出行。 */
   lines: string[]
@@ -82,6 +84,7 @@ function emptySnapshot(kind: 'host' | 'plugin'): SessionSnapshot {
     finished: false,
     success: true,
     acknowledged: false,
+    restarted: false,
     target: '',
     lines: [],
     names: [],
@@ -130,6 +133,16 @@ export function acknowledgeSession(doc: Document): void {
   const snapshot = entry.snapshot
   if (snapshot === null || snapshot.acknowledged) return
   snapshot.acknowledged = true
+  notify(entry)
+}
+
+/** 重启已点过：成功升级的完成环可以退了（服务随后会重启）。 */
+export function markRestartDone(doc: Document): void {
+  const entry = sessions.get(doc)
+  if (entry === undefined) return
+  const snapshot = entry.snapshot
+  if (snapshot === null || snapshot.restarted) return
+  snapshot.restarted = true
   notify(entry)
 }
 
