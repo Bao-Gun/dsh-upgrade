@@ -2378,3 +2378,30 @@ describe('apply 入口', () => {
     resetSession(document)
   })
 })
+
+describe('打开面板时入口不闪', () => {
+  test('首屏数据回来前不向入口上报状态', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const routes = { ...fullRoutes() }
+    routes['GET /dsh-upgrade/api/status'] = () => ({
+      ok: true,
+      status: 200,
+      json: async () => { await gate; return SURVEY_UPDATE },
+    }) as unknown as Response
+    serve(routes)
+
+    const states: Array<{ hasUpdate: boolean, busy: boolean }> = []
+    const opening = openPanel(document, { onState: (state) => states.push(state) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // 关键：数据没齐之前不许报 hasUpdate=false（那才会让按钮先消失）。
+    expect(states.filter((state) => !state.hasUpdate)).toHaveLength(0)
+
+    release()
+    await opening
+    expect(states.length).toBeGreaterThan(0)
+    closePanel()
+  })
+})
+

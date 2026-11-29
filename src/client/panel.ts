@@ -1654,7 +1654,8 @@ export async function openPanel(doc: Document, opts: PanelOptions = {}): Promise
   doc.addEventListener('keydown', view.onKeydown)
 
   const token = view.token
-  emitState(view)
+  // 首屏数据还没回来时不要向入口报状态：那时 survey/plugins 都是空的，
+  // 报 hasUpdate=false 会让底栏按钮先消失、等数据回来又冒出来（用户看到「点一下闪一下」）。
   try {
     await Promise.all([loadHost(view, token, 'status'), loadPlugins(view, token)])
   } catch {

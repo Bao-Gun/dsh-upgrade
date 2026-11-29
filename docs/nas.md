@@ -89,3 +89,4 @@ dsh plugin --profile web add 'github:Bao-Gun/dsh-upgrade#ab4f8cd461cdf735b758385
 - 2026-11-30 按用户选定的图标方案再重建 `lib/client.js`：入口统一细圆环，空闲=空环+单条上箭头（去掉了原来的方形托盘底座），升级中=环+中心数字，成功=绿环+勾，失败=红环+感叹号。
 - 2026-11-30 入口图标放大：图形从 20×20 改为 24×24（仍嵌 28×28 按钮），细环 r=10.4、数字 9px、勾/叹号加粗；`lib/client.js` 同批重建。
 - 2026-11-30 入口红点位置调整：从压在圆环上挪到按钮右上角（top/right -2px，外描一圈背景色分开），`lib/client.js` 同批重建。
+- 2026-11-30 修「点一下按钮图标消失又出现」：openPanel 首屏数据未回来时不再 emitState（原来先报 hasUpdate=false 把入口收起）。`lib/client.js` 同批重建。
