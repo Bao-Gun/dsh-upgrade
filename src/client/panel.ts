@@ -597,6 +597,9 @@ function emitState(view: View): void {
   const hostUpdate = hasHostUpdate(view.survey)
   const pluginUpdate =
     view.plugins !== null && view.plugins.available && view.plugins.updatable.length > 0
+  // 插件列表还没回来时，本体就算没更新也不能急着报 false：
+  // 那会让底栏入口先收起，等插件摘要回来再冒出来（用户看到点一下闪一下）。
+  if (view.plugins === null && !hostUpdate) return
   try {
     view.options.onState?.({ hasUpdate: hostUpdate || pluginUpdate, busy: view.upgradeBusy || view.batchBusy })
   } catch {

@@ -2405,3 +2405,33 @@ describe('打开面板时入口不闪', () => {
   })
 })
 
+
+describe('打开面板时入口不闪（插件列表慢）', () => {
+  test('本体没更新、插件摘要还没回来时，不向入口报 hasUpdate=false', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const routes = {
+      ...fullRoutes(),
+      'GET /dsh-upgrade/api/status': () =>
+        jsonResponse({ ...SURVEY_UPDATE, target: null, channels: { latest: '0.2.2', next: null, alpha: null }, current: '0.2.2' }),
+      'GET /dsh-market/api/v1/updates/summary': () => ({
+        ok: true,
+        status: 200,
+        json: async () => { await gate; return MARKET },
+      }) as unknown as Response,
+    }
+    serve(routes)
+
+    const states: Array<{ hasUpdate: boolean, busy: boolean }> = []
+    const opening = openPanel(document, { onState: (state) => states.push(state) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(states.filter((state) => !state.hasUpdate)).toHaveLength(0)
+
+    release()
+    await opening
+    expect(states.some((state) => state.hasUpdate)).toBe(true)
+    closePanel()
+  })
+})
+
