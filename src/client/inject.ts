@@ -35,7 +35,11 @@ const STYLE_TEXT = [
   // 没更新时整颗收起来；这条必须写在 .dshu-entry{display:inline-flex} 之后才压得住它。
   '.dshu-entry[hidden]{display:none}',
   '@keyframes dshu-spin{to{transform:rotate(360deg)}}',
-  '.dshu-glyph[hidden],.dshu-ring[hidden]{display:none}',
+  '.dshu-glyph[hidden],.dshu-ring[hidden],.dshu-ring-check[hidden],.dshu-ring-bang[hidden],.dshu-ring-bang-dot[hidden]{display:none}',
+  '.dshu-ring-check{stroke:#2f9e44;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}',
+  '.dshu-ring-bang{stroke:#e5484d;stroke-width:2;fill:none;stroke-linecap:round}',
+  '.dshu-ring-bang-dot{fill:#e5484d;stroke:none}',
+  '.dshu-entry[data-progress-state] .dshu-ring-track{stroke-width:2.4}',
   // 环叠在箭头上、居中：入口是个 28px 方钮，不能把两个 20px 的 svg 并排撑开。
   '.dshu-entry .dshu-ring{position:absolute;inset:0;margin:auto;pointer-events:none}',
   '.dshu-ring-track{stroke:var(--dsw-alias-border-l2,rgba(0,0,0,.15));fill:none}',
@@ -95,16 +99,13 @@ function createGlyph(doc: Document): SVGSVGElement {
   svg.setAttribute('aria-hidden', 'true')
   svg.setAttribute('class', 'dshu-glyph')
 
-  // 向上的箭头 + 托盘：一眼看出是「升级」。
+  // 只有一条向上的箭头（不要方形托盘底座），画在圆环正中。
   const arrow = doc.createElementNS(SVG_NS, 'path')
-  arrow.setAttribute('d', 'M12 4v10')
+  arrow.setAttribute('d', 'M12 17V7.4')
   svg.appendChild(arrow)
   const head = doc.createElementNS(SVG_NS, 'path')
-  head.setAttribute('d', 'M8 8l4-4 4 4')
+  head.setAttribute('d', 'M8.2 11.2 12 7.4 15.8 11.2')
   svg.appendChild(head)
-  const tray = doc.createElementNS(SVG_NS, 'path')
-  tray.setAttribute('d', 'M4 15v3.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V15')
-  svg.appendChild(tray)
 
   return svg
 }
@@ -124,7 +125,7 @@ function createRing(doc: Document): SVGSVGElement {
   track.setAttribute('cx', '12')
   track.setAttribute('cy', '12')
   track.setAttribute('r', '9.5')
-  track.setAttribute('stroke-width', '2.5')
+  track.setAttribute('stroke-width', '1.2')
   // 只转两个圆，让弧从 12 点起画；标签不跟着转，数字才正着。
   track.setAttribute('transform', 'rotate(-90 12 12)')
   ring.appendChild(track)
@@ -145,6 +146,27 @@ function createRing(doc: Document): SVGSVGElement {
   label.setAttribute('x', '12')
   label.setAttribute('y', '12')
   ring.appendChild(label)
+
+  // 成功/失败的中心符号：勾 / 感叹号（画出来比文字 ! 好看，也和候选图一致）。
+  const check = doc.createElementNS(SVG_NS, 'path')
+  check.setAttribute('class', 'dshu-ring-check')
+  check.setAttribute('d', 'M8 12.4 11 15.4 16.2 9.6')
+  check.setAttribute('hidden', '')
+  ring.appendChild(check)
+
+  const bang = doc.createElementNS(SVG_NS, 'path')
+  bang.setAttribute('class', 'dshu-ring-bang')
+  bang.setAttribute('d', 'M12 7.6v5.4')
+  bang.setAttribute('hidden', '')
+  ring.appendChild(bang)
+
+  const bangDot = doc.createElementNS(SVG_NS, 'circle')
+  bangDot.setAttribute('class', 'dshu-ring-bang-dot')
+  bangDot.setAttribute('cx', '12')
+  bangDot.setAttribute('cy', '16.4')
+  bangDot.setAttribute('r', '1.05')
+  bangDot.setAttribute('hidden', '')
+  ring.appendChild(bangDot)
 
   return ring
 }
@@ -278,6 +300,14 @@ export function setEntryState(doc: Document, state: EntryState): void {
   }
 }
 
+/** 切一个环内符号的显隐（成功勾 / 失败感叹号）。 */
+function setIcon(entry: HTMLElement, selector: string, visible: boolean): void {
+  const node = entry.querySelector<SVGElement>(selector)
+  if (node === null) return
+  if (visible) node.removeAttribute('hidden')
+  else node.setAttribute('hidden', '')
+}
+
 /** 把一份状态画到一颗按钮上：可见性 + 角标/忙态 + 进度环，别处不再重复这套判断。 */
 function paintEntry(entry: HTMLElement, state: EntryState): void {
   const progress = state.progress ?? null
@@ -299,6 +329,9 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
     entry.removeAttribute('data-progress-state')
     const idleLabel = entry.querySelector('.dshu-ring-label')
     if (idleLabel !== null) idleLabel.textContent = ''
+    setIcon(entry, '.dshu-ring-check', false)
+    setIcon(entry, '.dshu-ring-bang', false)
+    setIcon(entry, '.dshu-ring-bang-dot', false)
     const idleFill = entry.querySelector<SVGElement>('.dshu-ring-fill')
     if (idleFill !== null) idleFill.setAttribute('stroke-dashoffset', String(2 * Math.PI * 9.5))
     return
@@ -312,10 +345,11 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
 
   const label = entry.querySelector('.dshu-ring-label')
   if (label !== null) {
-    label.textContent = progress.done
-      ? (progress.success ? '✓' : '!')
-      : (progress.percent === null ? '' : String(progress.percent))
+    label.textContent = progress.done ? '' : (progress.percent === null ? '' : String(progress.percent))
   }
+  setIcon(entry, '.dshu-ring-check', progress.done && progress.success)
+  setIcon(entry, '.dshu-ring-bang', progress.done && !progress.success)
+  setIcon(entry, '.dshu-ring-bang-dot', progress.done && !progress.success)
 
   const fill = entry.querySelector<SVGElement>('.dshu-ring-fill')
   if (fill !== null) {

@@ -2334,7 +2334,7 @@ describe('apply 入口', () => {
 
     steps['a']?.push({ state: 'succeeded' })
     await waitFor(() => entry().getAttribute('data-progress-state') === 'done')
-    expect(entry().querySelector('.dshu-ring-label')?.textContent).toBe('✓')
+    expect(entry().querySelector<SVGElement>('.dshu-ring-check')?.hasAttribute('hidden')).toBe(false)
     while (cleanups.length > 0) cleanups.pop()?.()
     resetSession(document)
   })

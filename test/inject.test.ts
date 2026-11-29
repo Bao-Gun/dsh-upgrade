@@ -401,16 +401,20 @@ describe('入口图标三态（箭头 / 进度环 / 结果）', () => {
     unmount()
   })
 
-  test('成功绿环 ✓ / 失败红环 !，且完成后退回箭头', () => {
+  test('成功绿环勾 / 失败红环感叹号，且完成后退回箭头', () => {
     document.body.innerHTML = '<div data-slot="sidebar.settings"><div class="footer-row"><div data-slot="settings.launcher"></div><span data-dshm-footer-group></span></div></div>'
     const unmount = mountEntry(document, { onOpen: () => {} })
     const entry = entryNodes()[0] as HTMLElement
     setEntryState(document, { hasUpdate: false, busy: false, progress: { percent: 100, done: true, success: true } })
-    expect(entry.querySelector('.dshu-ring-label')?.textContent).toBe('✓')
+    expect(entry.querySelector('.dshu-ring-label')?.textContent).toBe('')
+    expect(entry.querySelector<SVGElement>('.dshu-ring-check')?.hasAttribute('hidden')).toBe(false)
+    expect(entry.querySelector<SVGElement>('.dshu-ring-bang')?.hasAttribute('hidden')).toBe(true)
     expect(entry.getAttribute('data-progress-state')).toBe('done')
     expect(entry.hidden).toBe(false)
     setEntryState(document, { hasUpdate: false, busy: false, progress: { percent: 100, done: true, success: false } })
-    expect(entry.querySelector('.dshu-ring-label')?.textContent).toBe('!')
+    expect(entry.querySelector<SVGElement>('.dshu-ring-check')?.hasAttribute('hidden')).toBe(true)
+    expect(entry.querySelector<SVGElement>('.dshu-ring-bang')?.hasAttribute('hidden')).toBe(false)
+    expect(entry.querySelector<SVGElement>('.dshu-ring-bang-dot')?.hasAttribute('hidden')).toBe(false)
     expect(entry.getAttribute('data-progress-state')).toBe('failed')
     setEntryState(document, { hasUpdate: true, busy: false })
     expect(entry.querySelector<SVGElement>('.dshu-ring')?.hasAttribute('hidden')).toBe(false)

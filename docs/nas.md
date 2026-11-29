@@ -86,3 +86,4 @@ dsh plugin --profile web add 'github:Bao-Gun/dsh-upgrade#ab4f8cd461cdf735b758385
 - 0.2.2 起前端多打一个 `GET /dsh-upgrade/api/plugin-version`（把 40 位 commit 换成版本号，见 `docs/architecture.md` 的「版本名」行）：这一段**新增了服务端路由**，所以是在 NAS 上升级插件后仍需重启一次 dsh web 的唯一变化；不重启时那个请求 404，面板保留短哈希，升级本身照常。
 - 2026-11-29 收尾把此前几个客户端特性（升级会话按 Document 记账、入口进度环三态、本体进度接会话）重建进 `lib/client.js`——此前提交的产物停在旧快照（`lib/index.js` 无变化，没重建）；本次与文档 / `check.sh` 同批提交。验收或重装前照旧先重算 `lib/client.js` 的 sha256，别用上面 0.2.1 的旧串。
 - 2026-11-29 晚再重建一次 `lib/client.js`：入口空闲态改为「常驻空环底座 + 中间上箭头」（环绝对定位叠在箭头上），升级中环内显示整数；同批改了 `docs/architecture.md` R56/R60。重装或验收前照旧重算 sha256。
+- 2026-11-30 按用户选定的图标方案再重建 `lib/client.js`：入口统一细圆环，空闲=空环+单条上箭头（去掉了原来的方形托盘底座），升级中=环+中心数字，成功=绿环+勾，失败=红环+感叹号。
