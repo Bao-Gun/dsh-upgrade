@@ -29,18 +29,32 @@ const STYLE_TEXT = [
   '.dshu-entry:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,inherit)}',
   '.dshu-entry:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:-2px}',
   '.dshu-entry[data-busy]{opacity:.6;cursor:default}',
-  '.dshu-entry[data-busy] svg{animation:dshu-spin 1s linear infinite}',
+  '.dshu-entry[data-busy] .dshu-glyph{animation:dshu-spin 1s linear infinite}',
   '.dshu-entry .dshu-dot{display:none;position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-error-primary,#e5484d)}',
   '.dshu-entry[data-has-update] .dshu-dot{display:block}',
   // 没更新时整颗收起来；这条必须写在 .dshu-entry{display:inline-flex} 之后才压得住它。
   '.dshu-entry[hidden]{display:none}',
   '@keyframes dshu-spin{to{transform:rotate(360deg)}}',
+  '.dshu-glyph[hidden],.dshu-ring[hidden]{display:none}',
+  '.dshu-ring-track{stroke:var(--dsw-alias-border-l2,rgba(0,0,0,.15));fill:none}',
+  '.dshu-ring-fill{stroke:var(--dsw-alias-state-business-primary,#4d6bfe);fill:none;stroke-linecap:round;transition:stroke-dashoffset .2s linear}',
+  '.dshu-entry[data-progress-state="done"] .dshu-ring-fill{stroke:#2f9e44}',
+  '.dshu-entry[data-progress-state="failed"] .dshu-ring-fill{stroke:var(--dsw-alias-state-error-primary,#e5484d)}',
+  '.dshu-ring-label{fill:currentColor;font-size:8px;font-weight:600;dominant-baseline:central;text-anchor:middle}',
 ].join('\n')
 
 type Hooks = { onOpen(): void }
 
+/** 入口的进度：percent 为 null 表示还不知百分比（画空环）；done 后按 success 画 ✓ / !。 */
+export type EntryProgress = { percent: number | null; done: boolean; success: boolean }
+
 /** 入口的对外状态；known === false 表示「没查成」，此时保持可见。 */
-type EntryState = { hasUpdate: boolean; busy: boolean; known?: boolean }
+export type EntryState = {
+  hasUpdate: boolean
+  busy: boolean
+  known?: boolean
+  progress?: EntryProgress | null
+}
 
 /** 每个文档最近一次状态：座位晚到（外壳还没画完底栏）时，挂上后要把它补回来。 */
 const entryStates = new WeakMap<Document, EntryState>()
@@ -77,6 +91,7 @@ function createGlyph(doc: Document): SVGSVGElement {
   svg.setAttribute('stroke-linecap', 'round')
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('class', 'dshu-glyph')
 
   // 向上的箭头 + 托盘：一眼看出是「升级」。
   const arrow = doc.createElementNS(SVG_NS, 'path')
@@ -92,6 +107,47 @@ function createGlyph(doc: Document): SVGSVGElement {
   return svg
 }
 
+/** 圆形进度环：底圈 + 进度圈 + 中间标签。进度圈靠 dashoffset 画弧，标签始终正着朝上。 */
+function createRing(doc: Document): SVGSVGElement {
+  const C = '59.69' // 2π × 9.5
+  const ring = doc.createElementNS(SVG_NS, 'svg')
+  ring.setAttribute('class', 'dshu-ring')
+  ring.setAttribute('viewBox', '0 0 24 24')
+  ring.setAttribute('width', '20')
+  ring.setAttribute('height', '20')
+  ring.setAttribute('aria-hidden', 'true')
+  ring.setAttribute('hidden', '')
+
+  const track = doc.createElementNS(SVG_NS, 'circle')
+  track.setAttribute('class', 'dshu-ring-track')
+  track.setAttribute('cx', '12')
+  track.setAttribute('cy', '12')
+  track.setAttribute('r', '9.5')
+  track.setAttribute('stroke-width', '2.5')
+  // 只转两个圆，让弧从 12 点起画；标签不跟着转，数字才正着。
+  track.setAttribute('transform', 'rotate(-90 12 12)')
+  ring.appendChild(track)
+
+  const fill = doc.createElementNS(SVG_NS, 'circle')
+  fill.setAttribute('class', 'dshu-ring-fill')
+  fill.setAttribute('cx', '12')
+  fill.setAttribute('cy', '12')
+  fill.setAttribute('r', '9.5')
+  fill.setAttribute('stroke-width', '2.5')
+  fill.setAttribute('stroke-dasharray', C)
+  fill.setAttribute('stroke-dashoffset', C)
+  fill.setAttribute('transform', 'rotate(-90 12 12)')
+  ring.appendChild(fill)
+
+  const label = doc.createElementNS(SVG_NS, 'text')
+  label.setAttribute('class', 'dshu-ring-label')
+  label.setAttribute('x', '12')
+  label.setAttribute('y', '12')
+  ring.appendChild(label)
+
+  return ring
+}
+
 function createEntry(doc: Document, hooks: Hooks): HTMLButtonElement {
   const button = doc.createElement('button')
   button.type = 'button'
@@ -100,6 +156,7 @@ function createEntry(doc: Document, hooks: Hooks): HTMLButtonElement {
   button.setAttribute('aria-label', '检查更新')
   button.title = '检查更新'
   button.appendChild(createGlyph(doc))
+  button.appendChild(createRing(doc))
 
   // 角标常驻，显不显示交给 CSS 的 [data-has-update]：外壳重渲染时不用重新算状态。
   const dot = doc.createElement('span')
@@ -220,12 +277,45 @@ export function setEntryState(doc: Document, state: EntryState): void {
   }
 }
 
-/** 把一份状态画到一颗按钮上：可见性 + 两个属性，别处不再重复这套判断。 */
+/** 把一份状态画到一颗按钮上：可见性 + 角标/忙态 + 进度环，别处不再重复这套判断。 */
 function paintEntry(entry: HTMLElement, state: EntryState): void {
-  const visible = state.hasUpdate || state.busy || state.known === false
+  const progress = state.progress ?? null
+  const visible = state.hasUpdate || state.busy || state.known === false || progress !== null
   entry.hidden = !visible
   if (state.hasUpdate) entry.setAttribute('data-has-update', '1')
   else entry.removeAttribute('data-has-update')
   if (state.busy) entry.setAttribute('data-busy', '1')
   else entry.removeAttribute('data-busy')
+
+  const glyph = entry.querySelector<SVGElement>('.dshu-glyph')
+  const ring = entry.querySelector<SVGElement>('.dshu-ring')
+
+  // 没有进度：环收起、箭头露出，别的进度属性一并清掉。
+  if (progress === null) {
+    ring?.setAttribute('hidden', '')
+    glyph?.removeAttribute('hidden')
+    entry.removeAttribute('data-progress')
+    entry.removeAttribute('data-progress-state')
+    return
+  }
+
+  // 有进度：藏箭头、露环，环内写整数（100 记 ✓，失败记 !）。
+  ring?.removeAttribute('hidden')
+  glyph?.setAttribute('hidden', '')
+  entry.setAttribute('data-progress', '1')
+  entry.setAttribute('data-progress-state', progress.done ? (progress.success ? 'done' : 'failed') : 'running')
+
+  const label = entry.querySelector('.dshu-ring-label')
+  if (label !== null) {
+    label.textContent = progress.done
+      ? (progress.success ? '✓' : '!')
+      : (progress.percent === null ? '' : String(progress.percent))
+  }
+
+  const fill = entry.querySelector<SVGElement>('.dshu-ring-fill')
+  if (fill !== null) {
+    const circumference = 2 * Math.PI * 9.5
+    const percent = progress.percent ?? 0
+    fill.setAttribute('stroke-dashoffset', String(circumference * (1 - percent / 100)))
+  }
 }
