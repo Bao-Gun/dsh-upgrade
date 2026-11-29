@@ -19,6 +19,7 @@ import {
 } from './batch'
 import {
   acknowledgeSession,
+  isSessionRunning,
   onSessionChange,
   sessionSnapshot,
   startHostSession,
@@ -217,6 +218,8 @@ type View = {
   subscription: (() => void) | null
   /** 本体成功还原时只提示 / 探一次重启入口，别被 acknowledge 的二次通知重复触发。 */
   hostRestartOffered: boolean
+  /** 重开面板接回一轮正在跑的本体会话时置位：这轮跑完由 restoreSession 收忙态（owner 由 runHostUpgrade 自己收）。 */
+  hostAdopted: boolean
   /** 重启入口探测在途标记：offerRestart 进入置位、状态请求返回后清除，挡住重开面板时的二次探测。 */
   restartOffered: boolean
   previousOverflow: string
@@ -475,6 +478,7 @@ function buildView(doc: Document, options: PanelOptions): View {
     closed: false,
     subscription: null,
     hostRestartOffered: false,
+    hostAdopted: false,
     restartOffered: false,
     previousOverflow: '',
     focusBefore: doc.activeElement,
@@ -1170,6 +1174,26 @@ function restoreSession(view: View): void {
     return
   }
   paintHostSession(view)
+  if (snapshot.running) {
+    // 重开面板接回一轮还在跑的本体会话：把忙态接回来，按住本体与批量入口，
+    // 否则按钮全放开，点「升级」会覆盖正在跑的会话（I1）。
+    if (!view.upgradeBusy) {
+      view.hostAdopted = true
+      view.upgradeBusy = true
+      if (view.upgradeButton !== null) view.upgradeButton.disabled = true
+      view.prerelease.disabled = true
+      view.refreshButton.disabled = true
+      view.upgradeAllButton.disabled = true
+      emitState(view)
+    }
+    return
+  }
+  // 非 running：若是重开面板接回的那一轮刚刚跑完，收掉它的忙态
+  // （owner 那条链的忙态由 runHostUpgrade 在重启链结束后自己收，这里不碰）。
+  if (view.hostAdopted) {
+    view.hostAdopted = false
+    finishHostBusy(view)
+  }
   if (
     !view.upgradeBusy &&
     !view.hostRestartOffered &&
@@ -1332,6 +1356,8 @@ async function loadPlugins(view: View, token: number): Promise<void> {
 }
 
 async function runHostUpgrade(view: View, token: number): Promise<void> {
+  // 已有一轮本体升级在跑（例如重开面板接回的会话）：不重复发起，免得覆盖正在跑的会话（I1）。
+  if (isSessionRunning(view.doc)) return
   const survey = view.survey
   if (survey === null || !hasNewerTarget(survey) || view.upgradeBusy || view.batchBusy || view.restartRunning) return
   const target = survey.target
@@ -1351,13 +1377,22 @@ async function runHostUpgrade(view: View, token: number): Promise<void> {
   emitState(view)
 
   const outcome = await startHostSession(view.doc, { target, fetch: f, base })
-  finishHostBusy(view)
+  // 面板关掉 / 换了轮：这个视图已废弃，不再画、也不接手重启链，更别改它的状态。
   if (!live(view, token)) return
   if (!outcome.ok) {
+    finishHostBusy(view)
     showHostFailure(view, outcome)
     return
   }
-  await continueToRestart(view, token, target)
+  // 成功分支：整条重启链（status → precheck → restart）跑完之前一直按住入口。
+  // 预检可能几十秒，期间绝不能让「升级 / 全部升级」可点，否则二次 POST 会在自动重启时
+  // 落进安装中途（C1）。链结束（成功 / onManual / 失败）后在 finally 里复位。
+  try {
+    await continueToRestart(view, token, target)
+  } finally {
+    // 重启成功时 view 已被 close（token 变了 / live 为假），这里不再改状态。
+    if (live(view, token)) finishHostBusy(view)
+  }
 }
 
 function finishHostBusy(view: View): void {
@@ -1628,7 +1663,8 @@ export async function openPanel(doc: Document, opts: PanelOptions = {}): Promise
   // 首屏画完后按会话快照把上一轮的进度 / 结果接回来；接上即视为用户已确认结果。
   if (live(view, token)) {
     restoreSession(view)
-    acknowledgeSession(view.doc)
+    // 会话还在跑就先不确认（入口继续显示进度环）；跑完再确认，入口退回上箭头。
+    if (!isSessionRunning(view.doc)) acknowledgeSession(view.doc)
   }
 }
 

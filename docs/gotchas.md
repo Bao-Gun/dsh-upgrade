@@ -30,3 +30,4 @@
 - jsdom 不跑 CSS，入口环的绿 / 红断言不到真实颜色 → jsdom 不解析也不执行样式表，`getComputedStyle` 拿不到 `data-progress-state="done"` 对应的绿色 → 环的绿 / 红只能断言 `data-progress-state`（`running` / `done` / `failed`）与样式表文本里那两条 `stroke` 规则，别断言真实颜色。
 - 本体升级百分比别照直觉改 → 服务端 `src/server/upgrade.ts` 的真实 emit 顺序是 `precheck → backup → install → verify → done`（5 段、从不 emit `restart`），`hostPercent` 按 `round((index+1)/5*100)` 给 20 / 40 / 60 / 80 / 100 → 别改成 10 / 30 / 60 / 90 或补个 `restart` 阶段，那会让进度倒退、83% 永不出现并打破既有断言。
 - 从 git 源安装插件只拿到那个 commit 的 tar、不跑构建 → git 源安装不跑 `prepare`、不装 devDependencies，`lib/*.js` 没跟着源码提交就等于装了个空壳（`package.json` 的 exports 指向不存在的文件） → 每次改源码都要 `npm run build` 并把 `lib/*.js` 一起提交（`.gitignore` 保持 `/lib/*` + `!/lib/*.js`），这是历史约定。
+- R59 之后旧的「关面板只停队列 / `cancelled:()=>view.closed`」说法作废 → `cancelled` 恒 false、关面板整批继续跑，结果照常写回会话（`src/client/session.ts`）；第 10 条那套「关面板只停队列、马上重开可能撞 `OPERATION_BUSY`」只在更早版本成立，别再照它排查。

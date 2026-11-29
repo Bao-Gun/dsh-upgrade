@@ -310,6 +310,12 @@ function failureTextOf(event: Record<string, unknown>): string {
  */
 export function startHostSession(doc: Document, options: HostSessionOptions): Promise<HostOutcome> {
   const entry = entryOf(doc)
+  // 已有一轮会话在跑（含重开面板接回的本体会话）：直接回 busy，且不覆盖正在跑的 snapshot。
+  const existing = entry.snapshot
+  if (existing !== null && existing.running) {
+    return Promise.resolve({ ok: false, reason: 'busy', message: '已有一轮升级在进行' })
+  }
+
   const snapshot = emptySnapshot('host')
   snapshot.running = true
   snapshot.percent = 0

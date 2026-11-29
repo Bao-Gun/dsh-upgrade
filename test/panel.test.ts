@@ -2008,6 +2008,79 @@ describe('本体升级：关掉面板再打开', () => {
   })
 })
 
+describe('终审 C1/I1：重启链与重开面板的互斥', () => {
+  test('C1 本体升级完成后预检卡住期间，本体升级与全部升级按钮都被禁用', async () => {
+    let precheck: ReturnType<typeof controlledStream> | null = null
+    const calls = serve({
+      ...fullRoutes(),
+      'POST /dsh-upgrade/api/upgrade': () => textResponse('{"phase":"done","done":true}\n'),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+      'POST /dsh-restart/api/precheck': () => {
+        const stream = controlledStream()
+        precheck = stream
+        return stream.response
+      },
+    })
+    // 在箭头函数里读才拿得到声明类型：直接读会被 TS 收窄成 null 之外的空联合。
+    const livePrecheck = (): ReturnType<typeof controlledStream> => {
+      if (precheck === null) throw new Error('预检请求还没发出去')
+      return precheck
+    }
+
+    await openPanel(document)
+    upgradeButton()?.click()
+
+    // 升级跑完、进入重启链的预检阶段；预检流故意一直不结束。
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-restart/api/precheck').length === 1)
+    // C1：整条重启链（status→precheck→restart）在途期间不能把入口放出来，
+    // 否则预检几十秒里再点一次「升级」会叠起第二轮，落在安装中途。
+    expect(upgradeButton()?.disabled).toBe(true)
+    expect(document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.disabled).toBe(true)
+
+    // 收尾：结束预检流，别把一条 in-flight 的承诺留到下一个用例。
+    livePrecheck().close()
+    await waitFor(() => upgradeButton()?.disabled === false)
+    closePanel()
+  })
+
+  test('I1 本体升级进行中关掉再打开面板，本体升级按钮被禁用且不会再发第二个 POST', async () => {
+    let stream: ReturnType<typeof controlledStream> | null = null
+    const calls = serve({
+      ...fullRoutes(),
+      'POST /dsh-upgrade/api/upgrade': () => {
+        stream = controlledStream()
+        return stream.response
+      },
+      'GET /dsh-restart/api/status': () => jsonResponse({ code: 'NOT_FOUND' }, 404),
+    })
+    const live = (): ReturnType<typeof controlledStream> => {
+      if (stream === null) throw new Error('还没发升级请求')
+      return stream
+    }
+
+    await openPanel(document)
+    upgradeButton()?.click()
+    await waitFor(() => stream !== null)
+    live().push('{"phase":"install"}\n')
+    await waitFor(() => textOf('.dshu-progress').includes('安装'))
+    expect(callsTo(calls, 'POST', '/dsh-upgrade/api/upgrade')).toHaveLength(1)
+
+    // 升级还在跑：关掉再打开面板，按钮必须接回忙态，而不是全放开。
+    closePanel()
+    await openPanel(document)
+    await waitFor(() => upgradeButton() !== null)
+    expect(upgradeButton()?.disabled).toBe(true)
+    expect(document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.disabled).toBe(true)
+
+    // 再点（按钮已禁用 → 无效）：不能发出第二个 POST 覆盖正在跑的会话。
+    upgradeButton()?.click()
+    expect(callsTo(calls, 'POST', '/dsh-upgrade/api/upgrade')).toHaveLength(1)
+
+    live().close()
+    closePanel()
+  })
+})
+
 describe('刷新与预发布开关', () => {
   test('预发布开关用 POST check { includePrerelease: true } 重新渲染', async () => {
     const calls = serve({
