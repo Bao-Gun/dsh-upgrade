@@ -15,6 +15,23 @@ import { readNdjson } from './ndjson'
 /** 本体升级失败的原因分类；与 HostOutcome 共用，面板据此把 reason 映射成红条文案。 */
 export type HostFailureReason = 'busy' | 'http' | 'stream' | 'no-done' | 'network'
 
+/**
+ * 重启链（status → precheck → restart）的进行状态。
+ *
+ * 重启链在升级收尾后跑，但用户可能中途关掉面板。把它记进升级会话（和升级同一个
+ * Document 记账），关掉再打开就能按它还原「正在预检 / 正在重启 / 上次为什么没重启」，
+ * 而不是又把可点的「重启 DSH」按钮画出来。
+ */
+export type RestartState = {
+  running: boolean
+  /** 当前阶段人话（预检 / 重启 …）。 */
+  stage: string
+  /** 展示给人看的一句进度（如「正在预检…」「重启预检：配置检查（通过）」）。 */
+  detail: string
+  /** 重启链没走通的人话原因；进行中或成功时为 null。 */
+  error: string | null
+}
+
 export type SessionSnapshot = {
   kind: 'host' | 'plugin'
   running: boolean
@@ -35,6 +52,8 @@ export type SessionSnapshot = {
   summary: BatchSummary | null
   /** 本体升级失败的原因（reason + 人话 message）；成功或插件会话为 null。重开面板据此还原红条。 */
   failure: { reason: HostFailureReason; message: string } | null
+  /** 重启链的进行状态；还没走过重启或已重置为 null。 */
+  restart: RestartState | null
 }
 
 export type PluginSessionOptions = {
@@ -91,6 +110,7 @@ function emptySnapshot(kind: 'host' | 'plugin'): SessionSnapshot {
     items: new Map<string, BatchItem>(),
     summary: null,
     failure: null,
+    restart: null,
   }
 }
 
@@ -143,6 +163,26 @@ export function markRestartDone(doc: Document): void {
   const snapshot = entry.snapshot
   if (snapshot === null || snapshot.restarted) return
   snapshot.restarted = true
+  notify(entry)
+}
+
+/** 读重启链状态；没跑过重启返回 null。 */
+export function restartState(doc: Document): RestartState | null {
+  return sessions.get(doc)?.snapshot?.restart ?? null
+}
+
+/**
+ * 合并一段重启链状态进当前会话并通知订阅者。
+ *
+ * 没有会话快照时（理论上重启总是跟在一次升级之后）静默丢弃——重启状态必须有归属，
+ * 不能凭空造一个空快照冒到面板上。
+ */
+export function setRestartState(doc: Document, patch: Partial<RestartState>): void {
+  const entry = entryOf(doc)
+  const snapshot = entry.snapshot
+  if (snapshot === null) return
+  const base: RestartState = snapshot.restart ?? { running: false, stage: '', detail: '', error: null }
+  snapshot.restart = { ...base, ...patch }
   notify(entry)
 }
 

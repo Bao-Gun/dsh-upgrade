@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { closePanel, openPanel, paintBatchItem, probeHasUpdate, type PluginRowView } from '../src/client/panel'
 import { apply } from '../src/client/index'
-import { markRestartDone, resetSession, sessionSnapshot } from '../src/client/session'
+import { markRestartDone, resetSession, restartState, sessionSnapshot } from '../src/client/session'
 
 type Call = { url: string, method: string, headers: Record<string, string>, body: unknown }
 type FakeInit = { method?: string, headers?: Record<string, string>, body?: string | null }
@@ -2078,6 +2078,100 @@ describe('终审 C1/I1：重启链与重开面板的互斥', () => {
 
     live().close()
     closePanel()
+  })
+})
+
+describe('重启进度存进会话：关掉再打开', () => {
+  /** 三个用例共用的一套「批量成功 → 出现重启按钮」路由。 */
+  function restartRoutes(): {
+    calls: Call[]
+    streams: { precheck: ReturnType<typeof controlledStream> | null }
+  } {
+    const streams: { precheck: ReturnType<typeof controlledStream> | null } = { precheck: null }
+    const calls = serve({
+      ...batchRoutes({ packages: ['a'] }),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+      'POST /dsh-restart/api/precheck': () => {
+        const stream = controlledStream()
+        streams.precheck = stream
+        return stream.response
+      },
+      'POST /dsh-restart/api/restart': () => jsonResponse({ ok: true }, 202),
+    })
+    return { calls, streams }
+  }
+
+  const livePrecheck = (streams: { precheck: ReturnType<typeof controlledStream> | null }): ReturnType<typeof controlledStream> => {
+    if (streams.precheck === null) throw new Error('预检请求还没发出去')
+    return streams.precheck
+  }
+
+  /** 打开面板 → 全部升级 → 等重启按钮出现 → 二次确认点下去，返回这次预检的流。 */
+  async function armAndRestart(calls: Call[], streams: { precheck: ReturnType<typeof controlledStream> | null }): Promise<void> {
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => document.querySelector<HTMLButtonElement>('.dshu-restart')?.hidden === false)
+    const button = document.querySelector<HTMLButtonElement>('.dshu-restart')
+    await confirmRestart(button)
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-restart/api/precheck').length === 1)
+  }
+
+  test('A 预检卡住时关掉面板，重开显示预检进度且重启按钮不可点', async () => {
+    const { calls, streams } = restartRoutes()
+    await armAndRestart(calls, streams)
+
+    // 预检还卡着（没推任何阶段）：此时关掉面板，再重新打开。
+    closePanel()
+    await openPanel(document, { pollIntervalMs: 10 })
+
+    await waitFor(() => textOf('.dshu-progress').includes('预检'))
+    const reopened = document.querySelector<HTMLButtonElement>('.dshu-restart')
+    // 重开后不能露出可点的重启入口：要么隐藏，要么禁用。
+    expect(reopened?.hidden === true || reopened?.disabled === true).toBe(true)
+    expect(reopened?.textContent).not.toBe('确认重启？')
+
+    // 收尾：结束预检流，别把在途的链留到下一个用例。
+    livePrecheck(streams).close()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  })
+
+  test('B 面板关着时预检跑完并发出重启，重开显示正在重启且没有可点的重启按钮', async () => {
+    const { calls, streams } = restartRoutes()
+    await armAndRestart(calls, streams)
+
+    // 面板关着的时候把预检推进完，链自己发出重启请求。
+    closePanel()
+    livePrecheck(streams).push('{"stage":"boot","ok":true,"failures":[]}\n')
+    livePrecheck(streams).push('{"done":true}\n')
+    livePrecheck(streams).close()
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-restart/api/restart').length === 1)
+    await waitFor(() => restartState(document)?.running === false && restartState(document)?.error === null)
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => noticeText().includes('正在重启'))
+    const reopened = document.querySelector<HTMLButtonElement>('.dshu-restart')
+    expect(reopened?.hidden === true || reopened?.disabled === true).toBe(true)
+    expect(reopened?.textContent).not.toBe('确认重启？')
+  })
+
+  test('C 面板关着时预检失败，重开显示失败原因且不自动重跑预检', async () => {
+    const { calls, streams } = restartRoutes()
+    await armAndRestart(calls, streams)
+    const precheckBefore = callsTo(calls, 'POST', '/dsh-restart/api/precheck').length
+    const restartStatusBefore = callsTo(calls, 'GET', '/dsh-restart/api/status').length
+
+    // 面板关着的时候让预检失败。
+    closePanel()
+    livePrecheck(streams).push('{"stage":"compat","ok":false,"failures":[{"kind":"compat","message":"插件 X 不兼容"}]}\n')
+    livePrecheck(streams).push('{"done":true}\n')
+    livePrecheck(streams).close()
+    await waitFor(() => restartState(document)?.running === false && restartState(document)?.error !== null)
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => noticeText().includes('插件 X 不兼容'))
+    // 重开只还原失败原因，不再自动探测重启、更不重跑预检。
+    expect(callsTo(calls, 'POST', '/dsh-restart/api/precheck')).toHaveLength(precheckBefore)
+    expect(callsTo(calls, 'GET', '/dsh-restart/api/status')).toHaveLength(restartStatusBefore)
   })
 })
 

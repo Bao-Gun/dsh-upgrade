@@ -22,7 +22,9 @@ import {
   isSessionRunning,
   markRestartDone,
   onSessionChange,
+  restartState,
   sessionSnapshot,
+  setRestartState,
   startHostSession,
   startPluginSession,
   type HostFailureReason,
@@ -1160,13 +1162,57 @@ function syncPluginSession(view: View): void {
   paintPluginsHead(view)
 }
 
+/**
+ * 重启进度画在 .dshu-progress 里（与本体升级同一块），用一条带标记的行渲染。
+ * 每次重画先撤掉旧的那条，避免订阅反复触发时叠行；只有 running 时才显示。
+ */
+function paintRestartProgress(view: View): void {
+  const previous = view.progress.querySelector('.dshu-restart-line')
+  if (previous !== null) previous.remove()
+  const restart = restartState(view.doc)
+  if (restart === null || !restart.running) return
+  const line = element(
+    view.doc,
+    'div',
+    'dshu-progress-line dshu-restart-line',
+    restart.detail !== '' ? restart.detail : '正在重启…',
+  )
+  view.progress.hidden = false
+  view.progress.appendChild(line)
+}
+
+/**
+ * 按会话里的重启链状态还原面板：在途就画进度并按住入口（等价 setRestartBusy），
+ * 结束有错就说明原因（不重跑预检），成功则提示「正在重启…」。不依赖面板还开着。
+ */
+function applyRestartState(view: View): void {
+  paintRestartProgress(view)
+  const restart = restartState(view.doc)
+  if (restart === null) return
+  if (restart.running) {
+    // 重开后不露可点的重启按钮：隐藏的保持隐藏，可见的置忙。
+    view.restartButton.disabled = true
+    if (!view.restartButton.hidden) view.restartButton.textContent = '重启中…'
+    setRestartBusy(view, true)
+    return
+  }
+  if (restart.error !== null) {
+    setNotice(view, '重启不可用：' + restart.error)
+    return
+  }
+  setNotice(view, restart.detail !== '' ? restart.detail : '正在重启…')
+}
+
 /** 重开面板时按会话快照把上一轮（本体或插件）的进度、结果与入口接回来。 */
 function restoreSession(view: View): void {
   const snapshot = sessionSnapshot(view.doc)
   if (snapshot === null) return
   if (snapshot.kind === 'plugin') {
     syncPluginSession(view)
+    // 重启链已经记录过状态（在途/成功/失败）时不再探测重启入口：
+    // 在途交给 applyRestartState 画进度，失败只还原原因，别重复发 status 请求。
     if (
+      restartState(view.doc) === null &&
       !view.restartOffered &&
       !snapshot.running &&
       snapshot.summary !== null &&
@@ -1175,41 +1221,47 @@ function restoreSession(view: View): void {
     ) {
       void offerRestart(view, view.token)
     }
-    return
-  }
-  paintHostSession(view)
-  if (snapshot.running) {
-    // 重开面板接回一轮还在跑的本体会话：把忙态接回来，按住本体与批量入口，
-    // 否则按钮全放开，点「升级」会覆盖正在跑的会话（I1）。
-    if (!view.upgradeBusy) {
-      view.hostAdopted = true
-      view.upgradeBusy = true
-      if (view.upgradeButton !== null) view.upgradeButton.disabled = true
-      view.prerelease.disabled = true
-      view.refreshButton.disabled = true
-      view.upgradeAllButton.disabled = true
-      emitState(view)
+  } else {
+    paintHostSession(view)
+    if (snapshot.running) {
+      // 重开面板接回一轮还在跑的本体会话：把忙态接回来，按住本体与批量入口，
+      // 否则按钮全放开，点「升级」会覆盖正在跑的会话（I1）。
+      if (!view.upgradeBusy) {
+        view.hostAdopted = true
+        view.upgradeBusy = true
+        if (view.upgradeButton !== null) view.upgradeButton.disabled = true
+        view.prerelease.disabled = true
+        view.refreshButton.disabled = true
+        view.upgradeAllButton.disabled = true
+        emitState(view)
+      }
+    } else {
+      // 非 running：若是重开面板接回的那一轮刚刚跑完，收掉它的忙态
+      // （owner 那条链的忙态由 runHostUpgrade 在重启链结束后自己收，这里不碰）。
+      if (view.hostAdopted) {
+        view.hostAdopted = false
+        finishHostBusy(view)
+      }
+      // 重启链在途/已成功时不再重新探测入口；只有「从没重启过」或「上次重启失败
+      // 想重试」才允许探测（失败时保留重试入口，和过去行为一致）。
+      const restart = restartState(view.doc)
+      const restartBlocksOffer = restart !== null && (restart.running || restart.error === null)
+      if (
+        !restartBlocksOffer &&
+        !view.upgradeBusy &&
+        !view.hostRestartOffered &&
+        snapshot.finished &&
+        snapshot.success &&
+        snapshot.target !== ''
+      ) {
+        view.hostRestartOffered = true
+        const message = '已升级到 ' + snapshot.target + '，可点「重启 DSH」让新版本生效'
+        setNotice(view, message)
+        void offerRestart(view, view.token, message)
+      }
     }
-    return
   }
-  // 非 running：若是重开面板接回的那一轮刚刚跑完，收掉它的忙态
-  // （owner 那条链的忙态由 runHostUpgrade 在重启链结束后自己收，这里不碰）。
-  if (view.hostAdopted) {
-    view.hostAdopted = false
-    finishHostBusy(view)
-  }
-  if (
-    !view.upgradeBusy &&
-    !view.hostRestartOffered &&
-    snapshot.finished &&
-    snapshot.success &&
-    snapshot.target !== ''
-  ) {
-    view.hostRestartOffered = true
-    const message = '已升级到 ' + snapshot.target + '，可点「重启 DSH」让新版本生效'
-    setNotice(view, message)
-    void offerRestart(view, view.token, message)
-  }
+  applyRestartState(view)
 }
 
 /**
@@ -1453,8 +1505,11 @@ async function readFailureReason(response: Response): Promise<string> {
 }
 
 /**
- * status → precheck → restart 三步固定顺序；任何一步走不通就交给 onManual 说一句人话，
- * 预检没过时绝不发 restart。成功时按调用方给的文案提示。
+ * status → precheck → restart 三步固定顺序；任何一步走不通就交给 fail 记进会话并让面板
+ * 说一句人话，预检没过时绝不发 restart。成功时按调用方给的文案提示。
+ *
+ * 状态更新（setRestartState）不依赖面板是否还开着——关掉面板重启链照跑，重开时按会话
+ * 还原进度；只有「画当前这张视图」的部分才判断 live。
  */
 async function runRestartChain(
   view: View,
@@ -1465,6 +1520,19 @@ async function runRestartChain(
   const f = fetchOf(view.doc)
   const base = view.options.apiBase ?? ''
 
+  // 某一步没走通：把原因存进会话（重开面板据此还原），面板还开着时才顺势画一句。
+  const fail = (reason: string): void => {
+    setRestartState(view.doc, { running: false, error: reason })
+    if (live(view, token)) onManual(reason)
+  }
+  const say = (text: string): void => {
+    if (live(view, token)) setNotice(view, text)
+  }
+
+  // 进入重启链：先把「在途」记进会话，中途关掉面板再打开也能看到进度。
+  setRestartState(view.doc, { running: true, stage: '预检', detail: '正在预检…', error: null })
+  say('正在预检…')
+
   let status: Response
   try {
     status = await f(joinUrl(base, RESTART_STATUS_PATH), {
@@ -1473,13 +1541,12 @@ async function runRestartChain(
       headers: { ...RESTART_HEADERS },
     })
   } catch {
-    if (live(view, token)) onManual('连不上 dsh-restart')
+    fail('连不上 dsh-restart')
     return
   }
-  if (!live(view, token)) return
   if (!status.ok) {
     // 只有 404 才意味着插件不在；403/500 是「在，但拒绝/坏了」，不能误导人去装。
-    onManual(
+    fail(
       status.status === 404
         ? '没找到 dsh-restart'
         : status.status === 401 || status.status === 403
@@ -1488,7 +1555,7 @@ async function runRestartChain(
     )
     return
   }
-  setNotice(view, '正在预检…')
+  say('正在预检…')
 
   let precheck: Response
   try {
@@ -1498,14 +1565,12 @@ async function runRestartChain(
       headers: { ...RESTART_HEADERS },
     })
   } catch {
-    if (live(view, token)) onManual('预检请求发不出去')
+    fail('预检请求发不出去')
     return
   }
-  if (!live(view, token)) return
   if (!precheck.ok) {
     const reason = await readFailureReason(precheck)
-    if (!live(view, token)) return
-    onManual('预检失败（HTTP ' + precheck.status + (reason === '' ? '' : '：' + reason) + '）')
+    fail('预检失败（HTTP ' + precheck.status + (reason === '' ? '' : '：' + reason) + '）')
     return
   }
 
@@ -1515,7 +1580,7 @@ async function runRestartChain(
   let detail = ''
   try {
     await readNdjson(precheck, (event) => {
-      if (!live(view, token)) return
+      // 状态推进不看 live：面板关着也要把 failed/sawDone 记全，链才能走完。
       if (event.ok === false) {
         failed = true
         if (detail === '') detail = restartFailureDetail(event)
@@ -1532,33 +1597,33 @@ async function runRestartChain(
       if (stage !== '') {
         // 预检会克隆 profile 再起一个冒烟实例，几十秒没反馈像是卡死。
         // 阶段一项一项替换同一行提示——不在下面堆一摞历史记录，只留当前这一步。
-        setNotice(
-          view,
-          '重启预检：' +
-            (RESTART_STAGE_LABELS[stage] ?? stage) +
-            (event.ok === false ? '（未通过）' : '（通过）'),
-        )
+        const label = RESTART_STAGE_LABELS[stage] ?? stage
+        const text = '重启预检：' + label + (event.ok === false ? '（未通过）' : '（通过）')
+        setRestartState(view.doc, { stage: label, detail: text })
+        say(text)
         return
       }
       // 失败事件也带 done；别让提示写「完成」而紧接着又说没通过。
       if (event.done === true) {
         sawDone = true
-        if (!failed && event.ok !== false) setNotice(view, '重启预检完成')
+        if (!failed && event.ok !== false) {
+          setRestartState(view.doc, { stage: '预检', detail: '重启预检完成' })
+          say('重启预检完成')
+        }
       }
     })
   } catch {
-    if (live(view, token)) onManual('预检读到一半断了')
+    fail('预检读到一半断了')
     return
   }
-  if (!live(view, token)) return
   if (failed) {
     // 原因常驻面板，别让用户只看到一闪而过的红条就去猜哪里坏了。
-    onManual('预检没通过' + (detail === '' ? '' : '：' + detail))
+    fail('预检没通过' + (detail === '' ? '' : '：' + detail))
     return
   }
   if (!sawDone) {
     // 流被截断或服务端没跑完：没有通过证据就不重启。
-    onManual('预检没有返回结果，未重启')
+    fail('预检没有返回结果，未重启')
     return
   }
 
@@ -1570,20 +1635,20 @@ async function runRestartChain(
       headers: { ...RESTART_HEADERS },
     })
   } catch {
-    if (live(view, token)) onManual('重启请求发不出去')
+    fail('重启请求发不出去')
     return
   }
-  if (!live(view, token)) return
   if (restart.status === 409) {
-    onManual('已经有一轮重启在进行，请稍后手动刷新页面确认')
+    fail('已经有一轮重启在进行，请稍后手动刷新页面确认')
     return
   }
   if (!restart.ok) {
-    onManual('重启请求失败（HTTP ' + restart.status + '）')
+    fail('重启请求失败（HTTP ' + restart.status + '）')
     return
   }
-  setNotice(view, successText)
-  // 重启已经发出去：允许入口把成功环退掉（页面马上会重载，会话也随之没了）。
+  // 重启已经发出去：先把状态记进会话（重开面板能看到「正在重启」），再允许入口退成功环。
+  setRestartState(view.doc, { running: false, stage: '重启', detail: successText, error: null })
+  say(successText)
   markRestartDone(view.doc)
   // 服务马上要重启、页面随后会被重载：把面板收掉，不留一块点不动的残骸。
   close(view)
