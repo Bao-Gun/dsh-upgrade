@@ -10,6 +10,7 @@
  */
 
 import { runBatch, type BatchItem, type BatchSummary } from './batch'
+import { readNdjson } from './ndjson'
 
 export type SessionSnapshot = {
   kind: 'host' | 'plugin'
@@ -196,6 +197,200 @@ export function startPluginSession(doc: Document, options: PluginSessionOptions)
       }
       throw error
     }
+  })()
+  entry.promise = promise
+  return promise
+}
+
+// ---------------------------------------------------------------------------
+// 本体会话：POST /dsh-upgrade/api/upgrade 一条 NDJSON 流，按阶段折算百分比。
+// ---------------------------------------------------------------------------
+
+/** dsh-upgrade 本体升级的阶段名 → 人话；未知阶段原样显示，不吞信息。 */
+export const PHASE_LABELS: Record<string, string> = {
+  backup: '备份',
+  precheck: '预检',
+  install: '安装',
+  verify: '校验',
+  restart: '重启',
+  done: '完成',
+  fail: '失败',
+  rollback: '回滚',
+}
+
+/** 本体进度条按这个顺序折算百分比；与面板一致，别两处清单漂移。 */
+export const HOST_PHASES: readonly string[] = ['backup', 'precheck', 'install', 'verify', 'restart', 'done']
+
+export function phaseLabel(phase: string): string {
+  const label = PHASE_LABELS[phase]
+  return label === undefined ? (phase === '' ? '进行中' : phase) : label
+}
+
+/** 阶段 → 百分比；不在 HOST_PHASES 里（含未知阶段）返回 null。 */
+export function hostPercent(phase: string): number | null {
+  const index = HOST_PHASES.indexOf(phase)
+  if (index < 0) return null
+  return Math.round(((index + 1) / HOST_PHASES.length) * 100)
+}
+
+export type HostSessionOptions = {
+  target: string
+  fetch: typeof fetch
+  base: string
+}
+
+export type HostOutcome =
+  | { ok: true }
+  | { ok: false; reason: 'busy' | 'http' | 'stream' | 'no-done' | 'network'; message: string }
+
+const HOST_UPGRADE_PATH = '/dsh-upgrade/api/upgrade'
+const HOST_HEADERS: Record<string, string> = { 'x-dsh-upgrade': '1' }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+/** base 是 origin 或部署前缀；路径常量自带 /dsh-xxx，不能再补一次。 */
+function joinUrl(base: string, path: string): string {
+  return base.replace(/\/+$/, '') + path
+}
+
+/** 出错对象里能给人看的一句：优先 message，其次纯字符串；取不到返回空串。 */
+function errorMessageOf(error: unknown): string {
+  if (error instanceof Error && error.message !== '') return error.message
+  if (typeof error === 'string' && error !== '') return error
+  if (isRecord(error)) {
+    const message = asString(error.message)
+    if (message !== '') return message
+  }
+  return ''
+}
+
+function messageOf(error: unknown, fallback: string): string {
+  const message = errorMessageOf(error)
+  return message !== '' ? message : fallback
+}
+
+function errorTextOf(value: unknown): string {
+  if (typeof value === 'string' && value !== '') return value
+  if (isRecord(value)) {
+    const message = asString(value.message)
+    if (message !== '') return message
+    const code = asString(value.code)
+    if (code !== '') return code
+  }
+  return '升级失败'
+}
+
+function failureTextOf(event: Record<string, unknown>): string {
+  if (event.error !== undefined && event.error !== null) return errorTextOf(event.error)
+  const message = asString(event.message)
+  return message !== '' ? message : '升级失败'
+}
+
+/**
+ * 起一次本体升级，把它记进会话；结果用 HostOutcome 回来。
+ *
+ * 失败原因（busy / http / stream / no-done / network）由这里判，具体文案留给
+ * 面板决定。每条路径都保证 running=false、finished=true，并且通知一次。
+ */
+export function startHostSession(doc: Document, options: HostSessionOptions): Promise<HostOutcome> {
+  const entry = entryOf(doc)
+  const snapshot = emptySnapshot('host')
+  snapshot.running = true
+  snapshot.percent = 0
+  snapshot.target = options.target
+  entry.snapshot = snapshot
+  entry.promise = null
+  notify(entry)
+
+  const promise = (async (): Promise<HostOutcome> => {
+    const finish = (patch: Partial<SessionSnapshot>): void => {
+      if (entry.snapshot !== snapshot) return
+      snapshot.running = false
+      snapshot.finished = true
+      Object.assign(snapshot, patch)
+      notify(entry)
+    }
+
+    let response: Response
+    try {
+      response = await options.fetch(joinUrl(options.base, HOST_UPGRADE_PATH), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { ...HOST_HEADERS, 'content-type': 'application/json' },
+        body: JSON.stringify({ target: options.target }),
+      })
+    } catch (error) {
+      const message = messageOf(error, '升级请求失败，请检查网络后重试')
+      finish({ success: false })
+      return { ok: false, reason: 'network', message }
+    }
+
+    if (!response.ok) {
+      let body: unknown = null
+      try {
+        body = await response.json()
+      } catch {
+        body = null
+      }
+      const code = isRecord(body) ? asString(body.code) : ''
+      const message = isRecord(body) ? asString(body.message) : ''
+      if (response.status === 409 || code === 'BUSY') {
+        finish({ success: false })
+        return { ok: false, reason: 'busy', message: message !== '' ? message : '已有一轮升级在进行' }
+      }
+      finish({ success: false })
+      return {
+        ok: false,
+        reason: 'http',
+        message: message !== '' ? message : '升级请求失败（HTTP ' + response.status + '）',
+      }
+    }
+
+    let sawDone = false
+    let failure: string | null = null
+    try {
+      await readNdjson(response, (event) => {
+        if (entry.snapshot !== snapshot) return
+        const phase = asString(event.phase)
+        const message = asString(event.message)
+        if (phase === 'fail' || (event.error !== undefined && event.error !== null)) {
+          failure = failureTextOf(event)
+          return
+        }
+        if (event.done === true) sawDone = true
+        if (phase === '') return
+        snapshot.percent = hostPercent(phase)
+        if (phase === 'done') {
+          snapshot.lines.push(phaseLabel('done'))
+        } else {
+          snapshot.lines.push(message !== '' ? phaseLabel(phase) + '：' + message : phaseLabel(phase))
+        }
+        notify(entry)
+      })
+    } catch (error) {
+      const message = messageOf(error, '升级进度读到一半断了，请刷新后确认结果')
+      finish({ success: false })
+      return { ok: false, reason: 'stream', message }
+    }
+
+    if (failure !== null) {
+      finish({ success: false })
+      return { ok: false, reason: 'no-done', message: failure }
+    }
+    if (!sawDone) {
+      finish({ success: false })
+      return { ok: false, reason: 'no-done', message: '升级没有正常结束，请刷新后确认结果' }
+    }
+
+    snapshot.lines.push('已升级到 ' + options.target)
+    finish({ success: true, percent: 100 })
+    return { ok: true }
   })()
   entry.promise = promise
   return promise

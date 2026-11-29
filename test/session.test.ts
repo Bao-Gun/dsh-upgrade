@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, test } from 'vitest'
 import {
-  acknowledgeSession, isSessionRunning, onSessionChange, resetSession, sessionSnapshot, startPluginSession,
+  acknowledgeSession, isSessionRunning, onSessionChange, resetSession, sessionSnapshot, startHostSession,
+  startPluginSession,
 } from '../src/client/session'
 
 function fakeFetch(): typeof fetch {
@@ -82,5 +83,71 @@ describe('插件会话', () => {
     expect(sessionSnapshot(two)).toBeNull()
     expect(isSessionRunning(two)).toBe(false)
     resetSession(one)
+  })
+})
+
+describe('本体会话', () => {
+  function controlled(): { response: Response, push: (line: string) => void, close: () => void } {
+    const encoder = new TextEncoder()
+    let controller: ReadableStreamDefaultController<Uint8Array> | null = null
+    const body = new ReadableStream<Uint8Array>({ start(inner) { controller = inner } })
+    return {
+      response: { ok: true, status: 200, body } as unknown as Response,
+      push(line: string) { controller?.enqueue(encoder.encode(line + '\n')) },
+      close() { controller?.close() },
+    }
+  }
+  const start = (doc: Document, response: Response) =>
+    startHostSession(doc, { target: '2.0.0', fetch: (async () => response) as unknown as typeof fetch, base: '' })
+
+  test('阶段推进：backup 17%、未知阶段 null、done 100% 且行里有「已升级到」', async () => {
+    const doc = newDoc()
+    const stream = controlled()
+    const run = start(doc, stream.response)
+    stream.push('{"phase":"fetching"}')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sessionSnapshot(doc)?.percent).toBeNull()
+    stream.push('{"phase":"backup","message":"正在备份"}')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sessionSnapshot(doc)?.percent).toBe(17)
+    stream.push('{"phase":"done","done":true}')
+    stream.close()
+    expect(await run).toEqual({ ok: true })
+    const snap = sessionSnapshot(doc)
+    expect(snap?.percent).toBe(100)
+    expect(snap?.success).toBe(true)
+    expect(snap?.lines.join('|')).toContain('备份：正在备份')
+    expect(snap?.lines.join('|')).toContain('已升级到 2.0.0')
+    resetSession(doc)
+  })
+
+  test('没读到 done 算失败，理由 no-done', async () => {
+    const doc = newDoc()
+    const stream = controlled()
+    const run = start(doc, stream.response)
+    stream.push('{"phase":"install"}')
+    await new Promise((r) => setTimeout(r, 0))
+    stream.close()
+    const outcome = await run
+    expect(outcome).toMatchObject({ ok: false, reason: 'no-done' })
+    expect(sessionSnapshot(doc)?.success).toBe(false)
+    resetSession(doc)
+  })
+
+  test('409 BUSY 归到 busy，message 原样带回', async () => {
+    const doc = newDoc()
+    const response = { ok: false, status: 409, json: async () => ({ code: 'BUSY', message: '已有一轮升级在进行' }) } as unknown as Response
+    const outcome = await start(doc, response)
+    expect(outcome).toEqual({ ok: false, reason: 'busy', message: '已有一轮升级在进行' })
+    expect(sessionSnapshot(doc)?.success).toBe(false)
+    resetSession(doc)
+  })
+
+  test('网络异常归到 network', async () => {
+    const doc = newDoc()
+    const fetchImpl = (async () => { throw new Error('boom') }) as unknown as typeof fetch
+    const outcome = await startHostSession(doc, { target: '2.0.0', fetch: fetchImpl, base: '' })
+    expect(outcome).toMatchObject({ ok: false, reason: 'network' })
+    resetSession(doc)
   })
 })

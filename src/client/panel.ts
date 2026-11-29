@@ -18,6 +18,8 @@ import {
   type BatchItem,
   type BatchSummary,
 } from './batch'
+import { HOST_PHASES, phaseLabel } from './session'
+import { readNdjson } from './ndjson'
 import { fetchPluginUpdates, type PluginUpdate, type PluginUpdates } from './market'
 
 export type PanelState = {
@@ -68,22 +70,6 @@ const RESTART_STAGE_LABELS: Record<string, string> = {
 }
 
 const RELEASE_PAGE = 'https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v'
-
-const PHASE_LABELS: Record<string, string> = {
-  backup: '备份',
-  precheck: '预检',
-  install: '安装',
-  verify: '校验',
-  restart: '重启',
-  done: '完成',
-  fail: '失败',
-  rollback: '回滚',
-}
-
-/** 本体进度条按这个顺序折算百分比；直接取 PHASE_LABELS 的顺序，避免两处清单漂移。 */
-const HOST_PHASES: readonly string[] = Object.keys(PHASE_LABELS).filter(
-  (phase) => phase !== 'fail' && phase !== 'rollback',
-)
 
 const STYLE_TEXT = [
   '.dshu-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.32)}',
@@ -362,11 +348,6 @@ function releaseTitle(release: Release): string {
   return parts.join(' · ')
 }
 
-function phaseLabel(phase: string): string {
-  const label = PHASE_LABELS[phase]
-  return label === undefined ? (phase === '' ? '进行中' : phase) : label
-}
-
 function errorTextOf(value: unknown): string {
   if (typeof value === 'string' && value !== '') return value
   if (isRecord(value)) {
@@ -403,70 +384,6 @@ async function requestJson(f: typeof fetch, url: string, init?: RequestInit): Pr
     body = null
   }
   return { ok: response.ok, status: response.status, body }
-}
-
-type StreamReader = {
-  read(): Promise<{ done: boolean, value?: Uint8Array }>
-}
-
-type StreamBody = {
-  getReader(): StreamReader
-}
-
-function drainLines(buffer: string, onLine: (line: string) => void): string {
-  let rest = buffer
-  for (;;) {
-    const index = rest.indexOf('\n')
-    if (index < 0) return rest
-    const line = rest.slice(0, index).trim()
-    rest = rest.slice(index + 1)
-    if (line !== '') onLine(line)
-  }
-}
-
-function emitLine(line: string, sink: (event: Record<string, unknown>) => void): void {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(line)
-  } catch {
-    return
-  }
-  if (isRecord(parsed)) sink(parsed)
-}
-
-/**
- * 逐行读 NDJSON。真浏览器里 response.body 一定有 getReader；jsdom 的假响应
- * 没有 body，退回 text() 再按换行拆——否则进度一条都读不到。
- */
-async function readNdjson(response: Response, sink: (event: Record<string, unknown>) => void): Promise<void> {
-  const stream: unknown = response.body
-  const readerHost =
-    stream !== null && typeof stream === 'object' && 'getReader' in stream
-      ? (stream as StreamBody)
-      : null
-  if (readerHost !== null && typeof readerHost.getReader === 'function') {
-    const reader = readerHost.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.value !== undefined) buffer += decoder.decode(chunk.value, { stream: true })
-      buffer = drainLines(buffer, (line) => {
-        emitLine(line, sink)
-      })
-      if (chunk.done === true) break
-    }
-    buffer += decoder.decode()
-    const tail = buffer.trim()
-    if (tail !== '') emitLine(tail, sink)
-    return
-  }
-
-  const text = await response.text()
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim()
-    if (trimmed !== '') emitLine(trimmed, sink)
-  }
 }
 
 function buildView(doc: Document, options: PanelOptions): View {
