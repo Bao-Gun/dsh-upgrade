@@ -2238,4 +2238,50 @@ describe('apply 入口', () => {
     expect(document.querySelector('[data-dshu-entry]')?.getAttribute('data-has-update')).toBeNull()
     while (cleanups.length > 0) cleanups.pop()?.()
   })
+
+  test('升级中关掉面板，入口显示百分比；成功后变绿 ✓', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    const steps: Record<string, OperationStep[]> = { a: [{ state: 'running', percent: 10 }] }
+    const routes = batchRoutes({ packages: ['a'], steps })
+    routes['GET /dsh-upgrade/api/status'] = () => jsonResponse(SURVEY_UPDATE)
+    serve(routes)
+
+    const cleanups: Array<() => void> = []
+    apply({ effect: (fn) => { const d = fn() as unknown; if (typeof d === 'function') cleanups.push(d as () => void) } })
+    await waitFor(() => document.querySelector('[data-dshu-entry]') !== null)
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress') === '1')
+    closePanel()
+
+    const entry = (): HTMLElement => document.querySelector<HTMLElement>('.dshu-entry') as HTMLElement
+    expect(entry().getAttribute('data-progress-state')).toBe('running')
+    expect(entry().querySelector('.dshu-ring-label')?.textContent).not.toBe('')
+
+    steps['a']?.push({ state: 'succeeded' })
+    await waitFor(() => entry().getAttribute('data-progress-state') === 'done')
+    expect(entry().querySelector('.dshu-ring-label')?.textContent).toBe('✓')
+    while (cleanups.length > 0) cleanups.pop()?.()
+    resetSession(document)
+  })
+
+  test('打开面板确认后入口回到上箭头', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    const routes = batchRoutes({ packages: ['a'], steps: { a: [{ state: 'succeeded' }] } })
+    routes['GET /dsh-upgrade/api/status'] = () => jsonResponse(SURVEY_UPDATE)
+    serve(routes)
+    const cleanups: Array<() => void> = []
+    apply({ effect: (fn) => { const d = fn() as unknown; if (typeof d === 'function') cleanups.push(d as () => void) } })
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress-state') === 'done')
+    closePanel()
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => document.querySelector('.dshu-entry')?.getAttribute('data-progress') === null)
+    closePanel()
+    while (cleanups.length > 0) cleanups.pop()?.()
+    resetSession(document)
+  })
 })

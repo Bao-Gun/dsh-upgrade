@@ -1,5 +1,6 @@
-import { setEntryState, mountFooterEntry } from './inject'
+import { setEntryState, mountFooterEntry, type EntryProgress, type EntryState } from './inject'
 import { openPanel, probeEntryState } from './panel'
+import { sessionSnapshot, onSessionChange } from './session'
 
 /** 入口平时是藏着的，所以隔一会儿静默查一次：出新版本时它自己冒出来。 */
 const ENTRY_REFRESH_MS = 5 * 60 * 1000
@@ -13,17 +14,42 @@ type ClientContext = {
  *
  * 挂载顺序是硬约束：先 mount（找座位、插按钮）→ 再拉状态 → 最后 setEntryState。
  * inject.ts 的 setEntryState 只改已经存在的节点，座位没着落时设状态会被静默丢掉。
+ *
+ * 另外订阅升级会话：关掉面板后升级仍在跑，入口据此显示进度环（不依赖面板还开着）。
  */
 export function apply(ctx?: ClientContext): void {
   if (typeof document === 'undefined') return
   const doc = document
   let disposed = false
 
+  /** 入口最近一次的完整状态：会话状态交给 progressOf 现算，其它字段沿用最近一次查询。 */
+  let last: EntryState = { hasUpdate: false, busy: false, known: false, progress: null }
+
+  /**
+   * 会话 → 入口进度：跑着显示百分比（可能还不知道 → null 画空环），
+   * 跑完但用户还没打开面板确认时显示完成环（成功 ✓ / 失败 !），确认后退回上箭头。
+   */
+  const progressOf = (): EntryProgress | null => {
+    const snapshot = sessionSnapshot(doc)
+    if (snapshot === null) return null
+    if (snapshot.running) return { percent: snapshot.percent, done: false, success: false }
+    if (snapshot.finished && !snapshot.acknowledged) {
+      return { percent: 100, done: true, success: snapshot.success }
+    }
+    return null
+  }
+
+  /** 合并一份补丁状态，进度始终以会话为准；卸载后不再碰 DOM。 */
+  const paint = (patch: Partial<EntryState>): void => {
+    last = { ...last, ...patch, progress: progressOf() }
+    if (!disposed) setEntryState(doc, last)
+  }
+
   const teardownEntry = mountFooterEntry(doc, {
     onOpen: () => {
       void openPanel(doc, {
         onState: (state) => {
-          if (!disposed) setEntryState(doc, state)
+          paint(state)
         },
       })
     },
@@ -35,19 +61,26 @@ export function apply(ctx?: ClientContext): void {
   const refreshEntry = (): void => {
     void probeEntryState(doc)
       .then((state) => {
-        if (!disposed) setEntryState(doc, { ...state, busy: false })
+        paint({ ...state, busy: last.busy })
       })
       .catch(() => {
         // 查不到就当作「不知道」：入口保持可见，别把面板锁死。
-        if (!disposed) setEntryState(doc, { hasUpdate: false, busy: false, known: false })
+        paint({ hasUpdate: false, busy: false, known: false })
       })
   }
+
+  // 升级会话变了就重绘入口；一跑完立刻补一次静默查询（等下次 5 分钟太久）。
+  const untrack = onSessionChange(doc, () => {
+    paint({})
+    if (!sessionSnapshot(doc)?.running) refreshEntry()
+  })
 
   const stop = (): void => {
     if (disposed) return
     disposed = true
     if (timer !== null && view !== null) view.clearInterval(timer)
     timer = null
+    untrack()
     teardownEntry()
   }
 
