@@ -36,17 +36,17 @@ const STYLE_TEXT = [
   '.dshu-entry[hidden]{display:none}',
   '@keyframes dshu-spin{to{transform:rotate(360deg)}}',
   '.dshu-glyph[hidden],.dshu-ring[hidden],.dshu-ring-check[hidden],.dshu-ring-bang[hidden],.dshu-ring-bang-dot[hidden]{display:none}',
-  '.dshu-ring-check{stroke:#2f9e44;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}',
-  '.dshu-ring-bang{stroke:#e5484d;stroke-width:2;fill:none;stroke-linecap:round}',
+  '.dshu-ring-check{stroke:#2f9e44;stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round}',
+  '.dshu-ring-bang{stroke:#e5484d;stroke-width:2.4;fill:none;stroke-linecap:round}',
   '.dshu-ring-bang-dot{fill:#e5484d;stroke:none}',
-  '.dshu-entry[data-progress-state] .dshu-ring-track{stroke-width:2.4}',
+  '.dshu-entry[data-progress-state] .dshu-ring-track{stroke-width:2.6}',
   // 环叠在箭头上、居中：入口是个 28px 方钮，不能把两个 20px 的 svg 并排撑开。
   '.dshu-entry .dshu-ring{position:absolute;inset:0;margin:auto;pointer-events:none}',
   '.dshu-ring-track{stroke:var(--dsw-alias-border-l2,rgba(0,0,0,.15));fill:none}',
   '.dshu-ring-fill{stroke:var(--dsw-alias-state-business-primary,#4d6bfe);fill:none;stroke-linecap:round;transition:stroke-dashoffset .2s linear}',
   '.dshu-entry[data-progress-state="done"] .dshu-ring-fill{stroke:#2f9e44}',
   '.dshu-entry[data-progress-state="failed"] .dshu-ring-fill{stroke:var(--dsw-alias-state-error-primary,#e5484d)}',
-  '.dshu-ring-label{fill:currentColor;font-size:8px;font-weight:600;dominant-baseline:central;text-anchor:middle}',
+  '.dshu-ring-label{fill:currentColor;font-size:9px;font-weight:700;dominant-baseline:central;text-anchor:middle}',
 ].join('\n')
 
 type Hooks = { onOpen(): void }
@@ -89,8 +89,8 @@ function locateSeat(doc: Document): Seat | null {
 function createGlyph(doc: Document): SVGSVGElement {
   const svg = doc.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('width', '20')
-  svg.setAttribute('height', '20')
+  svg.setAttribute('width', '24')
+  svg.setAttribute('height', '24')
   svg.setAttribute('fill', 'none')
   svg.setAttribute('stroke', 'currentColor')
   svg.setAttribute('stroke-width', '1.7')
@@ -101,10 +101,10 @@ function createGlyph(doc: Document): SVGSVGElement {
 
   // 只有一条向上的箭头（不要方形托盘底座），画在圆环正中。
   const arrow = doc.createElementNS(SVG_NS, 'path')
-  arrow.setAttribute('d', 'M12 17V7.4')
+  arrow.setAttribute('d', 'M12 18.4V6.2')
   svg.appendChild(arrow)
   const head = doc.createElementNS(SVG_NS, 'path')
-  head.setAttribute('d', 'M8.2 11.2 12 7.4 15.8 11.2')
+  head.setAttribute('d', 'M7.2 11.2 12 6.2 16.8 11.2')
   svg.appendChild(head)
 
   return svg
@@ -112,20 +112,20 @@ function createGlyph(doc: Document): SVGSVGElement {
 
 /** 圆形进度环：底圈 + 进度圈 + 中间标签。进度圈靠 dashoffset 画弧，标签始终正着朝上。 */
 function createRing(doc: Document): SVGSVGElement {
-  const C = '59.69' // 2π × 9.5
+  const C = '65.35' // 2π × 10.4
   const ring = doc.createElementNS(SVG_NS, 'svg')
   ring.setAttribute('class', 'dshu-ring')
   ring.setAttribute('viewBox', '0 0 24 24')
-  ring.setAttribute('width', '20')
-  ring.setAttribute('height', '20')
+  ring.setAttribute('width', '24')
+  ring.setAttribute('height', '24')
   ring.setAttribute('aria-hidden', 'true')
 
   const track = doc.createElementNS(SVG_NS, 'circle')
   track.setAttribute('class', 'dshu-ring-track')
   track.setAttribute('cx', '12')
   track.setAttribute('cy', '12')
-  track.setAttribute('r', '9.5')
-  track.setAttribute('stroke-width', '1.2')
+  track.setAttribute('r', '10.4')
+  track.setAttribute('stroke-width', '1.5')
   // 只转两个圆，让弧从 12 点起画；标签不跟着转，数字才正着。
   track.setAttribute('transform', 'rotate(-90 12 12)')
   ring.appendChild(track)
@@ -134,8 +134,8 @@ function createRing(doc: Document): SVGSVGElement {
   fill.setAttribute('class', 'dshu-ring-fill')
   fill.setAttribute('cx', '12')
   fill.setAttribute('cy', '12')
-  fill.setAttribute('r', '9.5')
-  fill.setAttribute('stroke-width', '2.5')
+  fill.setAttribute('r', '10.4')
+  fill.setAttribute('stroke-width', '2.6')
   fill.setAttribute('stroke-dasharray', C)
   fill.setAttribute('stroke-dashoffset', C)
   fill.setAttribute('transform', 'rotate(-90 12 12)')
@@ -150,20 +150,20 @@ function createRing(doc: Document): SVGSVGElement {
   // 成功/失败的中心符号：勾 / 感叹号（画出来比文字 ! 好看，也和候选图一致）。
   const check = doc.createElementNS(SVG_NS, 'path')
   check.setAttribute('class', 'dshu-ring-check')
-  check.setAttribute('d', 'M8 12.4 11 15.4 16.2 9.6')
+  check.setAttribute('d', 'M7.4 12.6 10.6 15.8 16.6 9.4')
   check.setAttribute('hidden', '')
   ring.appendChild(check)
 
   const bang = doc.createElementNS(SVG_NS, 'path')
   bang.setAttribute('class', 'dshu-ring-bang')
-  bang.setAttribute('d', 'M12 7.6v5.4')
+  bang.setAttribute('d', 'M12 6.8v6.2')
   bang.setAttribute('hidden', '')
   ring.appendChild(bang)
 
   const bangDot = doc.createElementNS(SVG_NS, 'circle')
   bangDot.setAttribute('class', 'dshu-ring-bang-dot')
   bangDot.setAttribute('cx', '12')
-  bangDot.setAttribute('cy', '16.4')
+  bangDot.setAttribute('cy', '17.2')
   bangDot.setAttribute('r', '1.05')
   bangDot.setAttribute('hidden', '')
   ring.appendChild(bangDot)
@@ -333,7 +333,7 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
     setIcon(entry, '.dshu-ring-bang', false)
     setIcon(entry, '.dshu-ring-bang-dot', false)
     const idleFill = entry.querySelector<SVGElement>('.dshu-ring-fill')
-    if (idleFill !== null) idleFill.setAttribute('stroke-dashoffset', String(2 * Math.PI * 9.5))
+    if (idleFill !== null) idleFill.setAttribute('stroke-dashoffset', String(2 * Math.PI * 10.4))
     return
   }
 
@@ -353,7 +353,7 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
 
   const fill = entry.querySelector<SVGElement>('.dshu-ring-fill')
   if (fill !== null) {
-    const circumference = 2 * Math.PI * 9.5
+    const circumference = 2 * Math.PI * 10.4
     const percent = progress.percent ?? 0
     fill.setAttribute('stroke-dashoffset', String(circumference * (1 - percent / 100)))
   }
