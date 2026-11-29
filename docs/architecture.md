@@ -22,8 +22,10 @@
 | 工具 | `src/server/tools.ts` | 两个 agent 工具：`dsh_upgrade_check`（只读）与 `dsh_upgrade`（会动安装目录）；成功后写 last.json 的 `restartRequired` 并只回这个标记，不写 pending、不自己重启 | `index` 注册；agent 调用 |
 | 市场适配 | `src/client/market.ts` | 浏览器侧适配 dshmarket v1 的 summary / start / poll 协议，纯映射，按 code 区分市场不可用 / 操作用未知 / 未授权 / 更新失败；running 时带回 `progress`（percent/detail，只给 done/total 时自己折算）与 `wait`（排队原因）；兜底文案 `UNAVAILABLE_MESSAGE` 对外导出，批量队列复用同一句 | `panel`、`batch` |
 | 批量升级 | `src/client/batch.ts` | 串行执行全部可更新插件：按顺序 POST 起包、GET 轮询、3 分钟没有推进就判卡住、单包失败 / 回滚 / 卡住后继续下一个，宿主 409 或叫停时把剩余记成 skipped 提前收尾，汇总 succeeded / failed / skipped 与 restartRequired；只发事件，不碰 DOM | `panel` |
+| 升级会话 | `src/client/session.ts` | 一次升级的唯一事实来源：本体 + 插件会话的 `running` / `percent` / `finished` / `success` / `acknowledged` / `lines` / `items` / `summary`（本体失败还带 `failure`）；按 `Document` 记账（一个页面一份），面板与入口都只是订阅者；`cancelled` 恒 false —— 关面板不停升级，整页刷新才会丢；本体阶段 → 百分比也在这一块（`PHASE_LABELS` / `HOST_PHASES` / `hostPercent`） | `panel`、`src/client/index.ts` |
+| NDJSON | `src/client/ndjson.ts` | 逐行解析 NDJSON（`readNdjson`）：真浏览器走 `response.body.getReader()`，jsdom 假响应没有 body 就退回 `text()` 再按行拆；本体升级与重启预检共用 | `session`、`panel` |
 | 注入 | `src/client/inject.ts` | 在底栏挂升级图标：三级退路（dshmarket 底栏 → sidebar.footer → settings.launcher）+ MutationObserver 重挂；`setEntryState` 按状态切角标 / 忙碌态，**没更新时整颗隐藏**（`known === false` 即查询失败时保持可见，别把面板锁死） | `src/client/index.ts` |
-| 面板 | `src/client/panel.ts` | 两段式面板：当前 / 可升级版本、更新内容折叠、NDJSON 进度；外壳不滚，`.dshu-head` 固定、只有 `.dshu-body` 滚动；本体阶段条按 `PHASE_LABELS` 顺序折算百分比；插件段一个「全部升级」按钮 + 两行式插件行（第一行名字 / 版本，第二行自己的进度条与**行内**文案，单包升级按钮已移除）+ 结束后的「重启 DSH」按钮（二次确认）；行内失败原因不往底部抛红条，长文压成中文首句、全文进 title；版本对是 40 位 commit 时先显示前 7 位、全文进 title，再向 `/api/plugin-version` 要真版本号，拿到就换成 `0.2.1 → 0.2.2`（两端版本相同时写「仅提交变化」），拿不到就留着短哈希（索引装的插件被市场按 commit 比较，见 `docs/gotchas.md`）；操作 3 分钟没有任何推进就解锁按钮并写明卡在哪（等会话结束 / 还在后台跑），不把按钮钉死；升级完成后调 dsh-restart 的 precheck → restart，404 时提示手动重启；status 报 `restartRequired` 时提示「需重启」而不是「已是最新」 | `src/client/index.ts` |
+| 面板 | `src/client/panel.ts` | 两段式面板：当前 / 可升级版本、更新内容折叠、NDJSON 进度；外壳不滚，`.dshu-head` 固定、只有 `.dshu-body` 滚动；本体阶段条按会话快照的 `percent` 画（阶段 → 百分比由 `session` 的 `hostPercent` 折算，`panel` 只消费快照；本体 NDJSON 读取已搬进 session）；插件段一个「全部升级」按钮 + 两行式插件行（第一行名字 / 版本，第二行自己的进度条与**行内**文案，单包升级按钮已移除）+ 结束后的「重启 DSH」按钮（二次确认）；行内失败原因不往底部抛红条，长文压成中文首句、全文进 title；版本对是 40 位 commit 时先显示前 7 位、全文进 title，再向 `/api/plugin-version` 要真版本号，拿到就换成 `0.2.1 → 0.2.2`（两端版本相同时写「仅提交变化」），拿不到就留着短哈希（索引装的插件被市场按 commit 比较，见 `docs/gotchas.md`）；操作 3 分钟没有任何推进就解锁按钮并写明卡在哪（等会话结束 / 还在后台跑），不把按钮钉死；升级完成后调 dsh-restart 的 precheck → restart，404 时提示手动重启；status 报 `restartRequired` 时提示「需重启」而不是「已是最新」 | `src/client/index.ts` |
 | 客户端入口 | `src/client/index.ts` | 浏览器入口 `apply`：挂图标 → `probeEntryState` 拉一次决定图标显隐 → 每 5 分钟（`ENTRY_REFRESH_MS`）静默复查，出新版本时图标自己冒出来 → 打开面板；卸载时 teardown 并清掉定时器 | 宿主客户端插件加载器 |
 
 ## 数据流
@@ -48,6 +50,10 @@
 
 本体升级成功后 `panel` 先 GET `/dsh-restart/api/status` 确认插件在（404 或连不上则显示「已升级，需手动重启」，不假装成功），再 POST `/dsh-restart/api/precheck`（NDJSON，必须读到 done 才继续），最后 POST `/dsh-restart/api/restart`，让服务带着新版本重启。插件批量走同一条链：有成功项时先 GET status 决定露不露「重启 DSH」按钮（404「没装」、网络失败「连不上」、其它状态码分别提示）；点了按钮后再走一次 status → precheck → restart。
 
+### 关掉面板之后
+
+升级都跑在会话里（`src/client/session.ts`），关掉面板不叫停：插件批量继续跑、本体升级继续读 NDJSON。入口 `src/client/index.ts` 订阅会话三态显示：空闲时上箭头（或按「没更新」整颗藏起）、升级中画进度环 + 整数百分比（百分比未知画空环）、成功后绿环 ✓、失败红环 !；用户打开面板看到结果（`acknowledgeSession`）后退回箭头。重开面板 `restoreSession` 按会话快照把上一轮接回来：本体按 `lines` 还原进度行、按 `percent` 还原阶段条、按 `failure` 还原红条，成功后露出「重启 DSH」；插件按 `items` 逐行还原结果、按 `summary` 还原汇总与「继续升级」、有成功项则露「重启 DSH」。
+
 ## 关键约束
 
 - engines 校验必须在备份之前（`src/server/upgrade.ts`）：顺序反了会先复制一份用不上的备份，再报 Node 不满足。
@@ -64,13 +70,15 @@
 - 行内进度的显隐必须切整个 `.dshu-plugin-progress`（R41）：只切 `.dshu-bar` 会让进度永远不可见；`percent === null` 时画不确定进度，不假装 0%。
 - `runBatch` 自身不抛：网络异常由 `pollPluginOperation` 收敛成结果对象，`onEvent` 抛错由 `emit` 内部吞掉 —— 单行绘制失败不能打断整批。
 - 批量收尾就地更新可更新表（R52/R53）：成功的包从 `plugins.updatable` 里摘掉再 `paintPluginsHead`，所以「全升完按钮收起、标题回『插件』」不依赖重新查询；失败 / 跳过的包记进 `view.retryNames`，按钮变「继续升级」且只重试这批，已升好的不再 POST，它们那几行的「已升级」也原地留着（清 `pending` 只按这一轮名单走）。重画列表（新一次查询）会清空 `retryNames`。
-- 关闭面板只叫停队列（`cancelled: () => view.closed` 只在每包起包前查一次）：在飞的包仍轮询到终态，结果因 `live()` 为假被丢弃；立刻重开可能撞宿主 `OPERATION_BUSY`。
+- 升级会话才是事实来源（R59）：会话按 `Document` 记账（一个页面一份），`cancelled` 恒 false —— 关掉面板不叫停升级，在飞的包继续轮询、本体继续读 NDJSON，结果照常写回会话；整页刷新会让 JS 会话随页面销毁、回到「没有进行中的升级」，这是接受的边界（`src/client/session.ts`）。重开面板按快照接回，不重复起请求。
 - 重启是危险动作，宁可不动：确认要两次分开的点击（首次进入 confirm 态并记 `restartArmedAt`，800ms 内的点击一律忽略，R48）；预检必须读到 `done` 才算通过，空 body / 半截流一律不重启（R49）；非 2xx 的原因依次取 `body.error ?? body.message ?? 纯文本 ?? 「HTTP n」`（R50，dsh-restart 真实契约是 `{ ok:false, error }`）；status 的「404 没装」与「连不上」分开提示。
 - 预检阶段一次只显示一项（R54）：`runRestartChain` 收到 stage 就用 `setNotice` 整段替换蓝色提示框，不往 `.dshu-progress` 追加历史行；读到 `done` 写「重启预检完成」。`POST restart` 成功后立刻 `close(view)`（R55）：服务马上重启，不留一块点不动的面板。
 - 底栏入口平时是藏着的（R56）：只有确认「有更新」或「查询失败（known=false）」才可见，`busy` 也保持可见；`src/client/index.ts` 每 5 分钟静默复查一次，否则升完一次就再也打不开面板。
 - 状态必须跟着座位走（R57）：`setEntryState` 把状态记进 `inject.ts` 的 `entryStates`（WeakMap<Document, EntryState>），`mountFooterEntry` 每次把按钮插进座位时立刻 `paintEntry` 重画一次 —— 第一次静默查询常在底栏画出来之前就返回（实测：查询 t≈100ms 完成、按钮 t≈420ms 才落座），不补这一下入口会以默认可见的样子留在底栏，直到五分钟后的下一次复查；外壳重渲染后补挂同理。`teardown` 要 `entryStates.delete(doc)`，否则重挂会带上一轮的旧状态。
 - 发布契约（R58）：`package.json` 的 `dsh` 段必须带 `manifestVersion: 1` 与 `bundle.patch: ./cordis.patch.yml`（该文件是往宿主插 `id: upgrade-button, name: dsh-upgrade` 的 insert 补丁）。安装器只认这一处——拿不到 `dsh.bundle.patch` 就直接报 not-a-bundle，声明了但路径拼错同样装不上，所以 `check.sh` ③.5 两条都验。产物 `lib/*.js` 必须入库（git 源安装只取那个 commit 的 tar，不跑构建），`.gitignore` 用 `/lib/*` + `!/lib/*.js`，sourcemap 不进库。
 - 重启链在途时按住所有能起新工作的入口（R51）：`startBatch`、`runHostUpgrade`、`hostUpgradeDisabled` 都看 `restartRunning`，`setRestartBusy` 同时禁用「全部升级 / 重新检查 / 预发布 / 本体升级」——否则 `POST restart` 可能落在安装中途，留下半装。
+- 入口三态取自会话（R60）：`running` 显示 `percent`（未知时画空环）、`finished` 且未 `acknowledged` 显示完成环（成功绿 ✓ / 失败红 !）、`acknowledged`（打开面板确认过）后退回上箭头；`data-progress-state`（`running` / `done` / `failed`，无进度时移除）是环状态的唯一钩子，颜色由样式表按它选（`src/client/inject.ts`）。409「已有一轮升级在进行」不算失败，入口不画红环。
+- 本体百分比按服务端真实阶段顺序（R61）：`precheck → backup → install → verify → done`，`hostPercent = round((index+1)/5*100)` → 20 / 40 / 60 / 80 / 100；服务端 `upgrade.ts` 从不 emit `restart`，别照直觉补 `restart` 阶段——那会让进度倒退、83% 永不出现（`src/client/session.ts` 的 `HOST_PHASES`）。
 
 ## 维护
 
