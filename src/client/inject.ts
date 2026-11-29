@@ -230,6 +230,7 @@ export function mountFooterEntry(doc: Document, hooks: Hooks): () => void {
   let observer: MutationObserver | null = null
   let frame: number | null = null
   let disposed = false
+  let settling = false
 
   const settle = (): void => {
     if (disposed) return
@@ -253,19 +254,23 @@ export function mountFooterEntry(doc: Document, hooks: Hooks): () => void {
     if (remembered !== undefined) paintEntry(button, remembered)
   }
 
+  // 关键：补挂必须在 MutationObserver 的回调里同步完成，不能等下一帧。
+  // 等 rAF 会先画出一帧「按钮没了」，用户点一下就看到图标消失又出现。
+  const runSettle = (): void => {
+    if (disposed || settling) return
+    settling = true
+    try {
+      settle()
+    } catch {
+      // 外壳正拆了又建：这一轮认不出来就等下一次变更，不把异常抛进渲染路径。
+    } finally {
+      settling = false
+    }
+  }
+
   const Observer = typeof MutationObserver === 'function' ? MutationObserver : undefined
-  if (Observer !== undefined && frameHost !== null && doc.body !== null) {
-    observer = new Observer(() => {
-      if (disposed || frame !== null) return
-      frame = frameHost.requestAnimationFrame(() => {
-        frame = null
-        try {
-          settle()
-        } catch {
-          // 外壳正拆了又建：这一帧认不出来就等下一帧，不把异常抛进渲染路径。
-        }
-      })
-    })
+  if (Observer !== undefined && doc.body !== null) {
+    observer = new Observer(runSettle)
     observer.observe(doc.body, { childList: true, subtree: true })
   }
 

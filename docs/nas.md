@@ -90,3 +90,4 @@ dsh plugin --profile web add 'github:Bao-Gun/dsh-upgrade#ab4f8cd461cdf735b758385
 - 2026-11-30 入口图标放大：图形从 20×20 改为 24×24（仍嵌 28×28 按钮），细环 r=10.4、数字 9px、勾/叹号加粗；`lib/client.js` 同批重建。
 - 2026-11-30 入口红点位置调整：从压在圆环上挪到按钮右上角（top/right -2px，外描一圈背景色分开），`lib/client.js` 同批重建。
 - 2026-11-30 修「点一下按钮图标消失又出现」：openPanel 首屏数据未回来时不再 emitState（原来先报 hasUpdate=false 把入口收起）。`lib/client.js` 同批重建。
+- 2026-11-30 入口闪烁第二处修复：外壳重渲染后补挂改为 MutationObserver 同步执行（原来等 rAF 会先画一帧空的）。`lib/client.js` 同批重建。
