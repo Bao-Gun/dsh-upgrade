@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { closePanel, openPanel, paintBatchItem, probeHasUpdate, type PluginRowView } from '../src/client/panel'
 import { apply } from '../src/client/index'
-import { markRestartDone, resetSession, restartState, sessionSnapshot } from '../src/client/session'
+import { markRestartDone, resetSession, restartState, sessionSnapshot, startHostSession } from '../src/client/session'
 
 type Call = { url: string, method: string, headers: Record<string, string>, body: unknown }
 type FakeInit = { method?: string, headers?: Record<string, string>, body?: string | null }
@@ -1193,6 +1193,106 @@ describe('插件批量：关掉再打开', () => {
     expect(document.querySelector('.dshu-plugin-empty')).toBeNull()
     expect(document.querySelector('.dshu-plugin-list')?.textContent ?? '').not.toContain('已是最新')
     closePanel()
+  })
+
+  test('打开面板不把部分失败结果标记为已确认', async () => {
+    serve(batchRoutes({
+      packages: ['a', 'b'],
+      steps: {
+        a: [{ state: 'succeeded' }],
+        b: [{ state: 'failed', failure: { code: 'INSTALL_FAILED', message: '磁盘写满' } }],
+      },
+    }))
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => sessionSnapshot(document)?.outcome === 'partial')
+    closePanel()
+
+    // 关掉面板前：部分失败，用户还没确认过。
+    expect(sessionSnapshot(document)?.outcome).toBe('partial')
+    expect(sessionSnapshot(document)?.acknowledged).toBe(false)
+
+    // 重新打开一次：绿/黄不因「打开」而被翻成已确认。
+    await openPanel(document, { pollIntervalMs: 10 })
+    expect(sessionSnapshot(document)?.outcome).toBe('partial')
+    expect(sessionSnapshot(document)?.acknowledged).toBe(false)
+    closePanel()
+  })
+
+  test('部分失败的结果：关掉再开面板，汇总与逐行状态一字不差', async () => {
+    serve({
+      ...batchRoutes({
+        packages: ['a', 'b', 'c'],
+        steps: { a: [{ state: 'succeeded', restartRequired: true }] },
+        postFailures: { b: { status: 409, code: 'OPERATION_BUSY', message: '已有升级在跑' } },
+      }),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+    })
+    const collect = (): { summary: string, rows: Array<{ name: string, text: string }> } => ({
+      summary: document.querySelector('.dshu-plugin-summary')?.textContent ?? '',
+      rows: Array.from(document.querySelectorAll<HTMLElement>('.dshu-plugin')).map((el) => ({
+        name: el.getAttribute('data-name') ?? '',
+        text: el.textContent ?? '',
+      })),
+    })
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.textContent === '继续升级')
+    expect(sessionSnapshot(document)?.outcome).toBe('partial')
+
+    const before = collect()
+    expect(before.summary).toBe('1 个已升级，1 个失败，1 个跳过，需重启生效')
+    closePanel()
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(
+      () => document.querySelector('.dshu-plugin-summary')?.textContent === '1 个已升级，1 个失败，1 个跳过，需重启生效',
+    )
+    await waitFor(() => document.querySelector<HTMLButtonElement>('.dshu-restart')?.hidden === false)
+
+    const after = collect()
+    expect(after.summary).toBe(before.summary)
+    expect(after.rows).toEqual(before.rows)
+    expect(after.summary).toContain('需重启生效')
+    expect(document.querySelector<HTMLButtonElement>('.dshu-restart')?.hidden).toBe(false)
+    closePanel()
+  })
+
+  test('本体会话在跑时点「全部升级」不发出任何插件升级请求、也不改面板结果', async () => {
+    const hostStream = controlledStream()
+    const hostFetch = (async () => hostStream.response as unknown as Response) as unknown as typeof fetch
+    const hostPromise = startHostSession(document, { target: '0.2.3-alpha.2', fetch: hostFetch, base: '' })
+    expect(sessionSnapshot(document)?.running).toBe(true)
+
+    // 让首屏 status 挂住：这段时间里 restoreSession 还没接手本体会话，
+    // 「全部升级」按钮仍可点——正是 startBatch 守卫要挡的窗口。
+    let releaseStatus: () => void = () => {}
+    const statusGate = new Promise<void>((resolve) => { releaseStatus = resolve })
+    const calls = serve({
+      ...batchRoutes({ packages: ['a'], steps: { a: [{ state: 'succeeded' }] } }),
+      'GET /dsh-upgrade/api/status': async () => {
+        await statusGate
+        return jsonResponse(SURVEY_UPDATE)
+      },
+    })
+
+    const opening = openPanel(document, { pollIntervalMs: 10 })
+    await waitFor(() => document.querySelector('.dshu-plugin[data-name="a"]') !== null)
+    const all = document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')
+    expect(all?.disabled).toBe(false)
+    all?.click()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    // 本体会话在跑：既不发插件升级请求，也不能把汇总改成「升级中断：…」。
+    expect(callsTo(calls, 'POST', '/dsh-market/api/v1/updates')).toHaveLength(0)
+    expect(document.querySelector('.dshu-plugin-summary')?.textContent ?? '').not.toContain('升级中断')
+
+    releaseStatus()
+    await opening
+    closePanel()
+    hostStream.close()
+    await hostPromise.catch(() => undefined)
   })
 })
 

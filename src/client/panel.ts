@@ -1299,6 +1299,8 @@ function paintHostSession(view: View): void {
  * 都由会话订阅（restoreSession → syncPluginSession）完成——面板关掉剩下的包照跑。
  */
 async function startBatch(view: View): Promise<void> {
+  // 本体或其他类型会话还在跑：先挡住，别起批量（跨类型并发守卫）。
+  if (isSessionRunning(view.doc)) return
   if (view.batchBusy || view.upgradeBusy || view.restartRunning) return
   const plugins = view.plugins
   if (plugins === null || !plugins.available) return
@@ -1732,11 +1734,12 @@ export async function openPanel(doc: Document, opts: PanelOptions = {}): Promise
   } catch {
     if (live(view, token)) showError(view, '加载升级信息失败，请刷新后重试')
   }
-  // 首屏画完后按会话快照把上一轮的进度 / 结果接回来；接上即视为用户已确认结果。
+  // 首屏画完后按会话快照把上一轮的进度 / 结果接回来。
   if (live(view, token)) {
     restoreSession(view)
-    // 会话还在跑就先不确认（入口继续显示进度环）；跑完再确认，入口退回上箭头。
-    if (!isSessionRunning(view.doc)) acknowledgeSession(view.doc)
+    // 只有「全部失败」的红环需要打开面板确认后退回；绿/黄靠重启退，不因「打开」而翻标记。
+    const snapshot = sessionSnapshot(view.doc)
+    if (!isSessionRunning(view.doc) && snapshot?.outcome === 'failed') acknowledgeSession(view.doc)
   }
 }
 
