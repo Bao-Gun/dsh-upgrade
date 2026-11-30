@@ -26,8 +26,8 @@ export function apply(ctx?: ClientContext): void {
   let last: EntryState = { hasUpdate: false, busy: false, known: false, progress: null }
 
   /**
-   * 会话 → 入口进度：跑着显示百分比（可能还不知道 → null 画空环），
-   * 跑完但用户还没打开面板确认时显示完成环（成功 ✓ / 失败 !），确认后退回上箭头。
+   * 会话 → 入口进度：跑着显示百分比（可能还不知道 → null 画空环）；跑完后按收尾三态
+   * 选环——成功 ✓ / 部分黄 ! 要等重启才退，失败红 ! 打开面板确认后退回上箭头。
    */
   const progressOf = (): EntryProgress | null => {
     const snapshot = sessionSnapshot(doc)
@@ -35,13 +35,17 @@ export function apply(ctx?: ClientContext): void {
     // 409「已有一轮升级在进行」不是失败：面板当蓝色提示，入口也不该画成失败红环。
     if (snapshot.failure?.reason === 'busy') return null
     if (snapshot.running) return { percent: snapshot.percent, done: false, success: false }
-    // 成功但还没点重启：升级动作没算完，完成环一直留着（打开面板也不退）。
-    if (snapshot.finished && snapshot.success && !snapshot.restarted) {
-      return { percent: 100, done: true, success: true }
-    }
-    // 失败：看过结果就退回箭头。
-    if (snapshot.finished && !snapshot.success && !snapshot.acknowledged) {
-      return { percent: 100, done: true, success: false }
+    if (snapshot.finished) {
+      // 旧快照没有 outcome：回退到单一 success 布尔，行为与改造前一致。
+      const outcome = snapshot.outcome ?? (snapshot.success ? 'success' : 'failed')
+      // 成功或部分成功但还没点重启：升级动作没算完，完成环一直留着（打开面板也不退）。
+      if ((outcome === 'success' || outcome === 'partial') && !snapshot.restarted) {
+        return { percent: 100, done: true, success: outcome === 'success', partial: outcome === 'partial' }
+      }
+      // 全部失败：看过结果（打开过面板）就退回箭头。
+      if (outcome === 'failed' && !snapshot.acknowledged) {
+        return { percent: 100, done: true, success: false }
+      }
     }
     return null
   }

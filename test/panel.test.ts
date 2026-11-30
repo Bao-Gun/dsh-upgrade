@@ -2456,6 +2456,100 @@ describe('apply 入口', () => {
     resetSession(document)
   })
 
+  test('批量部分失败：入口画黄环，打开面板确认后仍不退回', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    const routes = batchRoutes({
+      packages: ['a', 'b'],
+      steps: {
+        a: [{ state: 'succeeded' }],
+        b: [{ state: 'failed', failure: { code: 'INSTALL_FAILED', message: '磁盘写满' } }],
+      },
+    })
+    routes['GET /dsh-upgrade/api/status'] = () => jsonResponse(SURVEY_UPDATE)
+    serve(routes)
+
+    const cleanups: Array<() => void> = []
+    apply({ effect: (fn) => { const d = fn() as unknown; if (typeof d === 'function') cleanups.push(d as () => void) } })
+    const entry = (): HTMLElement => document.querySelector<HTMLElement>('.dshu-entry') as HTMLElement
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => sessionSnapshot(document)?.outcome === 'partial')
+    await waitFor(() => entry().getAttribute('data-progress-state') === 'partial')
+
+    // 关掉再打开面板 = 用户确认结果；黄环不退，要等重启。
+    closePanel()
+    await openPanel(document, { pollIntervalMs: 10 })
+    closePanel()
+    await waitFor(() => entry().getAttribute('data-progress-state') === 'partial')
+
+    while (cleanups.length > 0) cleanups.pop()?.()
+    resetSession(document)
+  })
+
+  test('重启成功后黄环退回箭头', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    const routes = batchRoutes({
+      packages: ['a', 'b'],
+      steps: {
+        a: [{ state: 'succeeded' }],
+        b: [{ state: 'failed', failure: { code: 'INSTALL_FAILED', message: '磁盘写满' } }],
+      },
+    })
+    routes['GET /dsh-upgrade/api/status'] = () => jsonResponse(SURVEY_UPDATE)
+    serve(routes)
+
+    const cleanups: Array<() => void> = []
+    apply({ effect: (fn) => { const d = fn() as unknown; if (typeof d === 'function') cleanups.push(d as () => void) } })
+    const entry = (): HTMLElement => document.querySelector<HTMLElement>('.dshu-entry') as HTMLElement
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => sessionSnapshot(document)?.outcome === 'partial')
+    await waitFor(() => entry().getAttribute('data-progress-state') === 'partial')
+    closePanel()
+
+    // 重启点过（服务随后重启）：黄环退回上箭头，进度属性全清。
+    markRestartDone(document)
+    await waitFor(() => entry().getAttribute('data-progress') === null)
+    expect(entry().getAttribute('data-progress-state')).toBeNull()
+    expect(entry().querySelector<SVGElement>('.dshu-glyph')?.hasAttribute('hidden')).toBe(false)
+
+    while (cleanups.length > 0) cleanups.pop()?.()
+    resetSession(document)
+  })
+
+  test('全部失败：红环，打开面板确认后退回箭头', async () => {
+    document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
+    const routes = batchRoutes({
+      packages: ['a', 'b'],
+      steps: {
+        a: [{ state: 'failed', failure: { code: 'INSTALL_FAILED', message: '磁盘写满' } }],
+        b: [{ state: 'failed', failure: { code: 'INSTALL_FAILED', message: '磁盘写满' } }],
+      },
+    })
+    routes['GET /dsh-upgrade/api/status'] = () => jsonResponse(SURVEY_UPDATE)
+    serve(routes)
+
+    const cleanups: Array<() => void> = []
+    apply({ effect: (fn) => { const d = fn() as unknown; if (typeof d === 'function') cleanups.push(d as () => void) } })
+    const entry = (): HTMLElement => document.querySelector<HTMLElement>('.dshu-entry') as HTMLElement
+
+    await openPanel(document, { pollIntervalMs: 10 })
+    document.querySelector<HTMLButtonElement>('.dshu-upgrade-all')?.click()
+    await waitFor(() => sessionSnapshot(document)?.outcome === 'failed')
+    await waitFor(() => entry().getAttribute('data-progress-state') === 'failed')
+
+    // 打开面板确认结果 → 红环退回上箭头。
+    closePanel()
+    await openPanel(document, { pollIntervalMs: 10 })
+    closePanel()
+    await waitFor(() => entry().getAttribute('data-progress-state') === null)
+
+    while (cleanups.length > 0) cleanups.pop()?.()
+    resetSession(document)
+  })
+
   test('本体 409 忙结局：入口不画失败环，回到上箭头', async () => {
     document.body.innerHTML = '<div data-slot="sidebar.footer.action"></div>'
     const routes = fullRoutes()
