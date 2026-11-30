@@ -47,13 +47,13 @@ for a in lib/index.js lib/client.js; do
   [ -f "$a" ] || bad "构建产物缺失: ${a}"
 done
 npx tsc --noEmit || bad "类型检查失败"
-# 先收下输出：既原样打印，也数一遍用例数（防整批用例被删还报绿；下限 336 = 基础 208 + 批量升级/重启链 39 + 会话与入口约 89）
+# 先收下输出：既原样打印，也数一遍用例数（防整批用例被删还报绿；下限 351 = 基础 208 + 批量升级/重启链 39 + 会话与入口约 104，实际本轮 356，留 5 冗余）
 test_out=$(npm test 2>&1); test_rc=$?
 printf '%s\n' "$test_out"
 [ "$test_rc" -eq 0 ] || bad "测试失败"
 passed=$(printf '%s\n' "$test_out" | grep -oE 'Tests +[0-9]+ passed' | grep -oE '[0-9]+' | head -1)
-if [ -n "$passed" ] && [ "$passed" -lt 336 ]; then
-  bad "只跑了 ${passed} 个用例，少于 336（基础 208 + 批量升级/重启链 39 + 会话与入口约 89）"
+if [ -n "$passed" ] && [ "$passed" -lt 351 ]; then
+  bad "只跑了 ${passed} 个用例，少于 351（基础 208 + 批量升级/重启链 39 + 会话与入口约 104）"
 fi
 
 if [ "$fail" -eq 0 ]; then echo '✓ 全部通过'; else echo '✗ 有未通过项' >&2; fi
