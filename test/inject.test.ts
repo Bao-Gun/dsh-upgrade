@@ -423,4 +423,29 @@ describe('入口图标三态（箭头 / 进度环 / 结果）', () => {
     expect(entry.hasAttribute('data-progress-state')).toBe(false)
     unmount()
   })
+
+  test('空闲和 0% 时进度圈隐藏，只剩底环（不出现起始圆点）', () => {
+    document.body.innerHTML = '<div data-slot="sidebar.settings"><div class="footer-row"><div data-slot="settings.launcher"></div><span data-dshm-footer-group></span></div></div>'
+    const unmount = mountEntry(document, { onOpen: () => {} })
+    const entry = entryNodes()[0] as HTMLElement
+    const fillOf = () => entry.querySelector<SVGElement>('.dshu-ring-fill')
+    expect(fillOf()?.hasAttribute('hidden')).toBe(true)
+    setEntryState(document, { hasUpdate: true, busy: true, progress: { percent: 0, done: false, success: false } })
+    expect(fillOf()?.hasAttribute('hidden')).toBe(true)
+    setEntryState(document, { hasUpdate: true, busy: true, progress: { percent: 42, done: false, success: false } })
+    expect(fillOf()?.hasAttribute('hidden')).toBe(false)
+    unmount()
+  })
+
+  test('部分失败：黄环 + 感叹号，状态 partial', () => {
+    document.body.innerHTML = '<div data-slot="sidebar.settings"><div class="footer-row"><div data-slot="settings.launcher"></div><span data-dshm-footer-group></span></div></div>'
+    const unmount = mountEntry(document, { onOpen: () => {} })
+    const entry = entryNodes()[0] as HTMLElement
+    setEntryState(document, { hasUpdate: false, busy: false, progress: { percent: 100, done: true, success: false, partial: true } })
+    expect(entry.getAttribute('data-progress-state')).toBe('partial')
+    expect(entry.querySelector<SVGElement>('.dshu-ring-bang')?.hasAttribute('hidden')).toBe(false)
+    expect(entry.querySelector<SVGElement>('.dshu-ring-bang-dot')?.hasAttribute('hidden')).toBe(false)
+    expect(entry.querySelector<SVGElement>('.dshu-ring-check')?.hasAttribute('hidden')).toBe(true)
+    unmount()
+  })
 })

@@ -49,13 +49,17 @@ const STYLE_TEXT = [
   '.dshu-ring-fill{stroke:var(--dsw-alias-state-business-primary,#4d6bfe);fill:none;stroke-linecap:round;transition:stroke-dashoffset .2s linear}',
   '.dshu-entry[data-progress-state="done"] .dshu-ring-fill{stroke:#2f9e44}',
   '.dshu-entry[data-progress-state="failed"] .dshu-ring-fill{stroke:var(--dsw-alias-state-error-primary,#e5484d)}',
+  '.dshu-ring-fill[hidden]{display:none}',
+  '.dshu-entry[data-progress-state="partial"] .dshu-ring-fill{stroke:#f5a623}',
+  '.dshu-entry[data-progress-state="partial"] .dshu-ring-bang{stroke:#f5a623}',
+  '.dshu-entry[data-progress-state="partial"] .dshu-ring-bang-dot{fill:#f5a623}',
   '.dshu-ring-label{fill:currentColor;font-size:9px;font-weight:700;dominant-baseline:central;text-anchor:middle}',
 ].join('\n')
 
 type Hooks = { onOpen(): void }
 
 /** 入口的进度：percent 为 null 表示还不知百分比（画空环）；done 后按 success 画 ✓ / !。 */
-export type EntryProgress = { percent: number | null; done: boolean; success: boolean }
+export type EntryProgress = { percent: number | null; done: boolean; success: boolean; partial?: boolean }
 
 /** 入口的对外状态；known === false 表示「没查成」，此时保持可见。 */
 export type EntryState = {
@@ -141,6 +145,8 @@ function createRing(doc: Document): SVGSVGElement {
   fill.setAttribute('stroke-width', '2.6')
   fill.setAttribute('stroke-dasharray', C)
   fill.setAttribute('stroke-dashoffset', C)
+  // 初生就是空闲态：进度圈先藏起来，只剩底环；有进度时 paintEntry 再露出来。
+  fill.setAttribute('hidden', '')
   fill.setAttribute('transform', 'rotate(-90 12 12)')
   ring.appendChild(fill)
 
@@ -342,7 +348,7 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
     setIcon(entry, '.dshu-ring-bang', false)
     setIcon(entry, '.dshu-ring-bang-dot', false)
     const idleFill = entry.querySelector<SVGElement>('.dshu-ring-fill')
-    if (idleFill !== null) idleFill.setAttribute('stroke-dashoffset', String(2 * Math.PI * 10.4))
+    if (idleFill !== null) idleFill.setAttribute('hidden', '')
     return
   }
 
@@ -351,7 +357,10 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
   ring?.removeAttribute('hidden')
   glyph?.setAttribute('hidden', '')
   entry.setAttribute('data-progress', '1')
-  entry.setAttribute('data-progress-state', progress.done ? (progress.success ? 'done' : 'failed') : 'running')
+  entry.setAttribute(
+    'data-progress-state',
+    progress.done ? (progress.success ? 'done' : progress.partial ? 'partial' : 'failed') : 'running',
+  )
 
   const label = entry.querySelector('.dshu-ring-label')
   if (label !== null) {
@@ -363,8 +372,12 @@ function paintEntry(entry: HTMLElement, state: EntryState): void {
 
   const fill = entry.querySelector<SVGElement>('.dshu-ring-fill')
   if (fill !== null) {
-    const circumference = 2 * Math.PI * 10.4
     const percent = progress.percent ?? 0
-    fill.setAttribute('stroke-dashoffset', String(circumference * (1 - percent / 100)))
+    if (percent <= 0) {
+      fill.setAttribute('hidden', '')
+    } else {
+      fill.removeAttribute('hidden')
+      fill.setAttribute('stroke-dashoffset', String(2 * Math.PI * 10.4 * (1 - percent / 100)))
+    }
   }
 }
