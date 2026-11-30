@@ -99,3 +99,4 @@ dsh plugin --profile web add 'github:Bao-Gun/dsh-upgrade#ab4f8cd461cdf735b758385
 - 2026-11-30 收口把三色结果（成功绿 / 部分失败黄 / 全失败红）与空闲 / 0% 不画起始圆点重建进 `lib/client.js`（此前 Task 1-4 只提交了源码与测试，产物停在旧快照；`lib/index.js` 无变化）。重装或验收前照旧重算 `lib/client.js` 的 sha256。
 - 2026-11-30 发布 0.4.0：升级结果三色（全成功绿环勾 / 有成功但也有 failed/skipped 黄环感叹号 / 一个都没成功红环感叹号）、绿黄保留到重启完成而红到打开面板确认、空闲与 0% 不再画起始圆点、本体与插件批量互斥。`lib/client.js` 同批构建。
 - 2026-11-30 修复重启预检状态下关闭再打开出现两条状态栏：重启链在途时独占进度区（`paintHostSession` 不铺历史行、`runRestartChain` 不再写底部 notice），只留 `paintRestartProgress` 的一条「正在预检…」。`lib/client.js` 同批重建。
+- 2026-11-30 发布 0.4.1：修复重启预检状态栏重复（关闭再打开面板出现两条「正在预检…」）。`lib/client.js` 同批构建。
