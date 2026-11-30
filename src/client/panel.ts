@@ -1190,6 +1190,8 @@ function applyRestartState(view: View): void {
   const restart = restartState(view.doc)
   if (restart === null) return
   if (restart.running) {
+    // 预检/重启进度只走进度区那一条，别让底部 notice 再写一遍「正在预检…」。
+    setNotice(view, '')
     // 重开后不露可点的重启按钮：隐藏的保持隐藏，可见的置忙。
     view.restartButton.disabled = true
     if (!view.restartButton.hidden) view.restartButton.textContent = '重启中…'
@@ -1272,6 +1274,15 @@ function paintHostSession(view: View): void {
   const snapshot = sessionSnapshot(view.doc)
   if (snapshot === null || snapshot.kind !== 'host') return
   const doc = view.doc
+  // 重启链在途时进度区由 applyRestartState 独占：不能再把本体升级留下的历史行
+  // 铺回来，否则会和「正在预检…」叠成两条（关掉再打开也会复现）。
+  const restart = restartState(view.doc)
+  if (restart !== null && restart.running) {
+    view.progress.textContent = ''
+    view.progress.hidden = true
+    hideHostProgress(view)
+    return
+  }
   view.progress.textContent = ''
   view.progress.hidden = snapshot.lines.length === 0
   for (const line of snapshot.lines) {
@@ -1527,13 +1538,11 @@ async function runRestartChain(
     setRestartState(view.doc, { running: false, error: reason })
     if (live(view, token)) onManual(reason)
   }
-  const say = (text: string): void => {
-    if (live(view, token)) setNotice(view, text)
-  }
+  // 进度文案统一由 setRestartState → restoreSession → paintRestartProgress 画，
+  // 不再同时写底部 notice（否则一条预检会出现两个状态栏）。
 
   // 进入重启链：先把「在途」记进会话，中途关掉面板再打开也能看到进度。
   setRestartState(view.doc, { running: true, stage: '预检', detail: '正在预检…', error: null })
-  say('正在预检…')
 
   let status: Response
   try {
@@ -1557,7 +1566,6 @@ async function runRestartChain(
     )
     return
   }
-  say('正在预检…')
 
   let precheck: Response
   try {
@@ -1602,7 +1610,6 @@ async function runRestartChain(
         const label = RESTART_STAGE_LABELS[stage] ?? stage
         const text = '重启预检：' + label + (event.ok === false ? '（未通过）' : '（通过）')
         setRestartState(view.doc, { stage: label, detail: text })
-        say(text)
         return
       }
       // 失败事件也带 done；别让提示写「完成」而紧接着又说没通过。
@@ -1610,7 +1617,6 @@ async function runRestartChain(
         sawDone = true
         if (!failed && event.ok !== false) {
           setRestartState(view.doc, { stage: '预检', detail: '重启预检完成' })
-          say('重启预检完成')
         }
       }
     })
@@ -1650,7 +1656,6 @@ async function runRestartChain(
   }
   // 重启已经发出去：先把状态记进会话（重开面板能看到「正在重启」），再允许入口退成功环。
   setRestartState(view.doc, { running: false, stage: '重启', detail: successText, error: null })
-  say(successText)
   markRestartDone(view.doc)
   // 服务马上要重启、页面随后会被重载：把面板收掉，不留一块点不动的残骸。
   close(view)

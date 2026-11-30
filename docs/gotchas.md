@@ -35,3 +35,4 @@
 - 入口闪烁第三源（2026-11-30）：本体没更新但插件摘要在路上时，`emitState` 不能报 `hasUpdate=false`（`view.plugins===null` 且 `!hostUpdate` 时直接 return）。本体的 status 通常比市场 summary 快，先到就先按 false 报会把入口收起。
 - 升级成功的完成环什么时候退（2026-11-30）：不是打开面板确认就退，而是要点过重启（`runRestartChain` 的 POST restart 成功后 `markRestartDone`）。否则用户升级完但没重启，图标已经变回箭头，看起来「升级动作没完成图标却没了」。失败态仍按 acknowledged 退。
 - stroke-linecap:round 让 0% 的圆环出现一个点 → 没升级时圆环 12 点方向有个小圆点，看着像已有一点进度；进度圈是 circle + dasharray，0% 时 dashoffset=周长，零长度弧在 round 端帽下仍画出一个圆点 → percent 为 null / 0 时给 `.dshu-ring-fill` 加 `hidden`（`display:none`），不要只把 `dashoffset` 设成周长。
+- 重启预检出现两条状态栏（2026-11-30）：一条来自 `paintRestartProgress` 画进 `.dshu-progress`，一条来自 `runRestartChain` 的 `say()` 写进 `.dshu-notice`，内容都是「正在预检…」。本体路径还会被 `paintHostSession` 把升级历史行铺回来，叠更多行。现在重启链独占进度区：`running` 时不写 notice、`paintHostSession` 直接清空返回；进度文案统一走 `setRestartState → restoreSession → paintRestartProgress`。

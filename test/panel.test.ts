@@ -1908,21 +1908,20 @@ describe('本体升级的 NDJSON 进度', () => {
       if (streams.precheck === null) throw new Error('预检请求还没发出去')
       return streams.precheck
     }
-    // 阶段一次只显示一项：新阶段顶掉旧阶段，蓝色提示框里不留历史记录。
+    // 阶段一次只显示一项：新阶段顶掉旧阶段，进度区里不留历史记录，底部也不再重复一条。
     liveStream().push('{"stage":"config","ok":true,"failures":[]}\n')
-    await waitFor(() => noticeText().includes('配置检查'))
+    await waitFor(() => textOf('.dshu-progress').includes('配置检查'))
+    expect(noticeText()).toBe('')
     liveStream().push('{"stage":"compat","ok":true,"failures":[]}\n')
-    await waitFor(() => noticeText().includes('插件兼容检查'))
-    expect(noticeText()).not.toContain('配置检查')
+    await waitFor(() => textOf('.dshu-progress').includes('插件兼容检查'))
+    expect(textOf('.dshu-progress')).not.toContain('配置检查')
     liveStream().push('{"stage":"boot","ok":true,"failures":[]}\n')
-    await waitFor(() => noticeText().includes('启动冒烟检查'))
+    await waitFor(() => textOf('.dshu-progress').includes('启动冒烟检查'))
     liveStream().push('{"done":true}\n')
     liveStream().close()
 
     await waitFor(() => callsTo(calls, 'POST', '/dsh-restart/api/restart').length === 1)
     expect(errorBar()).toBeNull()
-    // 阶段提示只占那一行，进度块不再堆行。
-    expect(textOf('.dshu-progress')).toBe('')
     // 重启请求发出后，面板自己关掉。
     await waitFor(() => document.querySelector('[data-dshu-panel]') === null)
 
@@ -2132,6 +2131,10 @@ describe('终审 C1/I1：重启链与重开面板的互斥', () => {
 
     // 升级跑完、进入重启链的预检阶段；预检流故意一直不结束。
     await waitFor(() => callsTo(calls, 'POST', '/dsh-restart/api/precheck').length === 1)
+    // 重启链接管进度区：不能再把本体升级留下的历史行一起铺出来。
+    const hostProgressLines = [...document.querySelectorAll('.dshu-progress-line')]
+    expect(hostProgressLines).toHaveLength(1)
+    expect(hostProgressLines[0]?.textContent).toContain('预检')
     // C1：整条重启链（status→precheck→restart）在途期间不能把入口放出来，
     // 否则预检几十秒里再点一次「升级」会叠起第二轮，落在安装中途。
     expect(upgradeButton()?.disabled).toBe(true)
@@ -2220,11 +2223,17 @@ describe('重启进度存进会话：关掉再打开', () => {
     const { calls, streams } = restartRoutes()
     await armAndRestart(calls, streams)
 
+    // 重启预检在途时只留一条状态栏：不能同时出现进度行和底部提示两条「正在预检…」。
+    expect(document.querySelectorAll('.dshu-progress-line')).toHaveLength(1)
+    expect(noticeText()).toBe('')
+
     // 预检还卡着（没推任何阶段）：此时关掉面板，再重新打开。
     closePanel()
     await openPanel(document, { pollIntervalMs: 10 })
 
     await waitFor(() => textOf('.dshu-progress').includes('预检'))
+    expect(document.querySelectorAll('.dshu-progress-line')).toHaveLength(1)
+    expect(document.querySelector<HTMLElement>('.dshu-notice')?.hidden).toBe(true)
     const reopened = document.querySelector<HTMLButtonElement>('.dshu-restart')
     // 重开后不能露出可点的重启入口：要么隐藏，要么禁用。
     expect(reopened?.hidden === true || reopened?.disabled === true).toBe(true)
