@@ -16,6 +16,21 @@ function fakeFetch(): typeof fetch {
     return json({ operation: { state: 'succeeded', outcome: { restartRequired: false } } })
   }) as unknown as typeof fetch
 }
+
+/** 按包名编排每个包的终态：POST 给 op-<name>，轮询按 states 回报 succeeded / failed。 */
+function scriptedFetch(states: Record<string, 'succeeded' | 'failed'>): typeof fetch {
+  return (async (input: unknown, init?: RequestInit) => {
+    const json = (body: unknown, status = 200) =>
+      ({ ok: status < 300, status, json: async () => body }) as unknown as Response
+    if (init?.method === 'POST') {
+      const name = (JSON.parse(String(init.body)) as { packageName: string }).packageName
+      return json({ operation: { operationId: 'op-' + name } }, 202)
+    }
+    const url = String(input)
+    const name = Object.keys(states).find((key) => url.includes('op-' + key)) ?? ''
+    return json({ operation: { state: states[name] ?? 'succeeded', outcome: { restartRequired: false } } })
+  }) as unknown as typeof fetch
+}
 const newDoc = (): Document => document.implementation.createHTMLDocument('t')
 
 describe('插件会话', () => {
@@ -149,5 +164,69 @@ describe('本体会话', () => {
     const outcome = await startHostSession(doc, { target: '2.0.0', fetch: fetchImpl, base: '' })
     expect(outcome).toMatchObject({ ok: false, reason: 'network' })
     resetSession(doc)
+  })
+})
+
+describe('会话三态与跨类型并发守卫', () => {
+  test('全部成功 → outcome success，success 为真', async () => {
+    const doc = newDoc()
+    await startPluginSession(doc, { names: ['a', 'b'], fetch: scriptedFetch({ a: 'succeeded', b: 'succeeded' }), base: '', pollIntervalMs: 1 })
+    expect(sessionSnapshot(doc)?.outcome).toBe('success')
+    expect(sessionSnapshot(doc)?.success).toBe(true)
+    resetSession(doc)
+  })
+
+  test('一成一败 → outcome partial，success 为假', async () => {
+    const doc = newDoc()
+    await startPluginSession(doc, { names: ['a', 'b'], fetch: scriptedFetch({ a: 'succeeded', b: 'failed' }), base: '', pollIntervalMs: 1 })
+    expect(sessionSnapshot(doc)?.outcome).toBe('partial')
+    expect(sessionSnapshot(doc)?.success).toBe(false)
+    resetSession(doc)
+  })
+
+  test('全失败 → outcome failed', async () => {
+    const doc = newDoc()
+    await startPluginSession(doc, { names: ['a', 'b'], fetch: scriptedFetch({ a: 'failed', b: 'failed' }), base: '', pollIntervalMs: 1 })
+    expect(sessionSnapshot(doc)?.outcome).toBe('failed')
+    resetSession(doc)
+  })
+
+  test('成功 + 跳过 → partial（skipped 算未成功）', async () => {
+    const doc = newDoc()
+    // 顺序 a、b、c：a 正常成功；b 在 POST 时 409 OPERATION_BUSY 记 failed；
+    // 按 R40 该批立即收尾，排在后面的 c 进 skipped。
+    const fetchImpl = (async (input: unknown, init?: RequestInit) => {
+      const json = (body: unknown, status = 200) =>
+        ({ ok: status < 300, status, json: async () => body }) as unknown as Response
+      if (init?.method === 'POST') {
+        const name = (JSON.parse(String(init.body)) as { packageName: string }).packageName
+        if (name === 'b') return json({ failure: { code: 'OPERATION_BUSY', message: '忙' } }, 409)
+        return json({ operation: { operationId: 'op-' + name } }, 202)
+      }
+      return json({ operation: { state: 'succeeded', outcome: { restartRequired: false } } })
+    }) as unknown as typeof fetch
+    await startPluginSession(doc, { names: ['a', 'b', 'c'], fetch: fetchImpl, base: '', pollIntervalMs: 1 })
+    const snap = sessionSnapshot(doc)
+    expect(snap?.summary?.succeeded).toEqual(['a'])
+    expect(snap?.summary?.failed).toEqual(['b'])
+    expect(snap?.summary?.skipped).toEqual(['c'])
+    expect(snap?.outcome).toBe('partial')
+    resetSession(doc)
+  })
+
+  test('本体会话在跑时起批量：拒绝且不覆盖本体快照', async () => {
+    const doc = newDoc()
+    const host = startHostSession(doc, {
+      target: '1.2.3',
+      fetch: (async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' })) as unknown as typeof fetch,
+      base: '',
+    })
+    await expect(
+      startPluginSession(doc, { names: ['a'], fetch: scriptedFetch({ a: 'succeeded' }), base: '', pollIntervalMs: 1 }),
+    ).rejects.toThrow('已有一轮升级在进行')
+    expect(sessionSnapshot(doc)?.kind).toBe('host')
+    // 收尾，避免悬挂的 host 流
+    resetSession(doc)
+    await host.catch(() => {})
   })
 })

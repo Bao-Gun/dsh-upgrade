@@ -15,6 +15,9 @@ import { readNdjson } from './ndjson'
 /** 本体升级失败的原因分类；与 HostOutcome 共用，面板据此把 reason 映射成红条文案。 */
 export type HostFailureReason = 'busy' | 'http' | 'stream' | 'no-done' | 'network'
 
+/** 收尾结果三态：全部成功 / 部分未成功 / 一个都没成功；入口据此选绿 / 黄 / 红。 */
+export type SessionOutcome = 'success' | 'partial' | 'failed'
+
 /**
  * 重启链（status → precheck → restart）的进行状态。
  *
@@ -39,6 +42,8 @@ export type SessionSnapshot = {
   percent: number | null
   finished: boolean
   success: boolean
+  /** 收尾结果：全部成功 / 部分未成功 / 一个都没成功；跑着或未收尾为 null。 */
+  outcome: SessionOutcome | null
   /** 用户打开面板确认过结果。失败态据此退回箭头；成功态要先重启过才退。 */
   acknowledged: boolean
   /** 重启已经点过（POST restart 成功）。升级成功但没重启前，入口一直保留完成环。 */
@@ -102,6 +107,7 @@ function emptySnapshot(kind: 'host' | 'plugin'): SessionSnapshot {
     percent: null,
     finished: false,
     success: true,
+    outcome: null,
     acknowledged: false,
     restarted: false,
     target: '',
@@ -203,8 +209,13 @@ export function resetSession(doc: Document): void {
 export function startPluginSession(doc: Document, options: PluginSessionOptions): Promise<BatchSummary> {
   const entry = entryOf(doc)
   const existing = entry.snapshot
-  if (existing !== null && existing.running && entry.promise !== null) {
-    return entry.promise as Promise<BatchSummary>
+  if (existing !== null && existing.running) {
+    // 同一类型的插件批量在跑：接回原 promise，不重复发起。
+    if (existing.kind === 'plugin' && entry.promise !== null) {
+      return entry.promise as Promise<BatchSummary>
+    }
+    // 本体会话在跑（或跨类型）：不覆盖已有快照，直接拒绝。
+    return Promise.reject(new Error('已有一轮升级在进行'))
   }
 
   const snapshot = emptySnapshot('plugin')
@@ -239,9 +250,12 @@ export function startPluginSession(doc: Document, options: PluginSessionOptions)
         },
       })
       if (entry.snapshot === snapshot) {
+        const notSucceeded = summary.failed.length + summary.skipped.length
+        snapshot.outcome =
+          notSucceeded === 0 ? 'success' : summary.succeeded.length > 0 ? 'partial' : 'failed'
         snapshot.running = false
         snapshot.finished = true
-        snapshot.success = summary.failed.length === 0
+        snapshot.success = snapshot.outcome === 'success'
         snapshot.percent = 100
         snapshot.summary = summary
         notify(entry)
@@ -252,6 +266,7 @@ export function startPluginSession(doc: Document, options: PluginSessionOptions)
         snapshot.running = false
         snapshot.finished = true
         snapshot.success = false
+        snapshot.outcome = 'failed'
         notify(entry)
       }
       throw error
@@ -383,6 +398,7 @@ export function startHostSession(doc: Document, options: HostSessionOptions): Pr
       snapshot.running = false
       snapshot.finished = true
       Object.assign(snapshot, patch)
+      snapshot.outcome = snapshot.success ? 'success' : 'failed'
       notify(entry)
     }
 
