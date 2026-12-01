@@ -13,10 +13,8 @@
 | `docs/gotchas.md` | 踩过的坑，只追加不整理 | 通用编程常识 |
 | `docs/nas.md` | NAS 真机验收：环境快照、各场景实测与日志位置 | 计划、待办 |
 | `docs/agents/` | 工程技能要读的 per-repo 配置：issue tracker、triage 标签、domain docs | 需求、待办 |
-| `docs/superpowers/` | superpowers 留下的计划与设计稿，**冻结的历史原件** | 任何还要维护的结论 |
 | `scripts/` | 安装 / 运维脚本（纯 Node，不进打包） | 运行期代码 |
 | `cordis.patch.yml` | 装进 profile 的 cordis patch 片段，安装脚本原样追加 | 项目自己的配置 |
-| `.superpowers/` | superpowers 的执行工作台，自动忽略 | 任何要长期留的东西 |
 | `.scratch/` | 本地 issue 与设计稿（不进 git），一功能一目录 | 任何要长期留的东西 |
 | `check.sh` | 唯一的验收脚本 | —— |
 
@@ -54,5 +52,5 @@ issue 是 `.scratch/` 下的 markdown 文件（本地，不进 git）。见 `doc
 
 - 本文件 ≤ 80 行，只当路由器。
 - 改了某个模块，同批改 `docs/architecture.md` 对应那段；点了名的源文件被改而文档没同批改，预提交钩子会拦。
-- 定下新术语写进 `GLOSSARY.md`；难回退的决策写进 `docs/adr/`。`docs/superpowers/` 不动。
+- 定下新术语写进 `GLOSSARY.md`；难回退的决策写进 `docs/adr/`。
 - `check.sh` 只准加严：删断言、加 `|| true`、改 `exit 0` 都算作弊。

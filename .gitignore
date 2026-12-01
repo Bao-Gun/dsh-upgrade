@@ -18,8 +18,6 @@ build/
 # 本地 issue tracker（docs/agents/issue-tracker.md）：一功能一目录，不进 git
 .scratch/
 
-# superpowers 的临时 mockup（.superpowers/sdd/ 会自己忽略）
-.superpowers/brainstorm/
-
-# 并行开发的工作树（using-git-worktrees 要求它必须已忽略）
+# 并行开发的工作树，必须已忽略
 .worktrees/
+.agents/

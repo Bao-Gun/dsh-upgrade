@@ -39,7 +39,9 @@ bash check.sh
 | 路径 | 放什么 |
 |---|---|
 | `src/` | 代码 |
+| `GLOSSARY.md` | 本项目的词：**本体**、**升级会话**、**重启链** 等 |
 | `docs/architecture.md` | 系统怎么跑 |
+| `docs/adr/` | 当时为什么这么定 |
 | `docs/gotchas.md` | 踩过的坑 |
 | `.work/` | 草稿，不进 git |
 

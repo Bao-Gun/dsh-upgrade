@@ -13,14 +13,19 @@ fi
 
 # ② 文档里点过名的路径必须真实存在
 # 待补全标记里的例子不算「文档点了名」，跳过那些行
-# docs/superpowers/ 是冻结的历史快照（计划/设计稿），只查活文档，免得旧计划里的路径把验收钉死
-live_docs=$(find docs -type f -name '*.md' -not -path 'docs/superpowers/*' 2>/dev/null)
+live_docs=$(find docs -type f -name '*.md' 2>/dev/null)
 for p in $(grep -rhE '(src|tests|docs|specs)/[A-Za-z0-9_./-]+' AGENTS.md $live_docs specs 2>/dev/null | grep -v '待补全' | grep -v '例：' | grep -oE '(src|tests|docs|specs)/[A-Za-z0-9_./-]+' | sort -u); do
   case "$p" in
     */) continue ;;                                   # 目录引用，不查
     *xxx*|*XXX*|*YYYY*|*NNN*|*slug*|*...*) continue ;;  # 模板里的示例路径，不查
   esac
   [ -e "$p" ] || bad "文档引用了不存在的路径: ${p}"
+done
+
+# ②.5 文档里点名的 ADR 必须真实存在，编号不许断
+for a in $(grep -rhoE 'ADR-[0-9]{4}' AGENTS.md GLOSSARY.md $live_docs 2>/dev/null | sort -u); do
+  n=$(printf '%s' "$a" | sed 's/ADR-//')
+  ls docs/adr/"$n"-*.md >/dev/null 2>&1 || bad "文档引用了不存在的 "$a"（docs/adr/ 下没有 "$n"-*.md）"
 done
 
 # ③ change 做完了却没归档
