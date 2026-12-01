@@ -18,6 +18,8 @@
 | `cordis.patch.yml` | 装进 profile 的 cordis patch 片段，安装脚本原样追加 | 项目自己的配置 |
 | `.superpowers/` | superpowers 的执行工作台：进度、任务简报、评审包（自动忽略，别提交） | 任何要长期留的东西 |
 | `.work/` | 草稿、临时计划（不进 git） | 任何还要留下的东西 |
+| `docs/agents/` | 工程技能要读的 per-repo 配置：issue tracker、triage 标签、domain docs | 需求、待办 |
+| `.scratch/` | 本地 issue 与设计稿（不进 git），一功能一目录 | 任何要长期留的东西 |
 | `check.sh` | 唯一的验收脚本 | —— |
 
 ## 什么时候读什么
@@ -30,6 +32,20 @@
 | 接着做某个进行中的功能 | `docs/superpowers/plans/` 里对应那份（进度以它为准，别重写） |
 | 想不起当初为什么这么设计 | `docs/superpowers/specs/` 里的设计稿 |
 | 想知道怎么验收 | 本文件「命令」一节 → `check.sh` |
+
+## Agent skills
+
+### Issue tracker
+
+issue 是 `.scratch/` 下的 markdown 文件（本地，不进 git）。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+五个角色名即标签名，全用默认。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单上下文：根 `GLOSSARY.md` + `docs/adr/`。见 `docs/agents/domain.md`。
 
 ## 命令
 

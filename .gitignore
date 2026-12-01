@@ -15,6 +15,8 @@ build/
 
 # agent 的草稿、计划、临时分析，不进 git
 .work/
+# 本地 issue tracker（docs/agents/issue-tracker.md）：一功能一目录，不进 git
+.scratch/
 
 # superpowers 的临时 mockup（.superpowers/sdd/ 会自己忽略）
 .superpowers/brainstorm/
