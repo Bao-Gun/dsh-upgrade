@@ -2257,10 +2257,57 @@ describe('重启进度存进会话：关掉再打开', () => {
     await waitFor(() => restartState(document)?.running === false && restartState(document)?.error === null)
 
     await openPanel(document, { pollIntervalMs: 10 })
-    await waitFor(() => noticeText().includes('正在重启'))
+    await waitFor(() => textOf('.dshu-progress').includes('正在重启'))
+    expect(noticeText()).toBe('')
     const reopened = document.querySelector<HTMLButtonElement>('.dshu-restart')
     expect(reopened?.hidden === true || reopened?.disabled === true).toBe(true)
     expect(reopened?.textContent).not.toBe('确认重启？')
+  })
+
+  test('D 重启成功后只留一条进度样式，不再同时画底部提示', async () => {
+    serve({
+      ...fullRoutes(),
+      'POST /dsh-upgrade/api/upgrade': () => streamResponse(['{"phase":"done","done":true}\n']),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+      'POST /dsh-restart/api/precheck': () => textResponse('{"done":true}\n'),
+      'POST /dsh-restart/api/restart': () => jsonResponse({ ok: true }, 202),
+    })
+    await openPanel(document)
+    upgradeButton()?.click()
+    await waitFor(() => document.querySelector('[data-dshu-panel]') === null)
+
+    await openPanel(document)
+    await waitFor(() => textOf('.dshu-progress').includes('正在重启'))
+    expect(document.querySelectorAll('.dshu-progress-line')).toHaveLength(1)
+    expect(noticeText()).toBe('')
+    closePanel()
+  })
+
+  test('E 升级途中重开面板后，重启成功关掉当前面板', async () => {
+    const streams: { precheck: ReturnType<typeof controlledStream> | null } = { precheck: null }
+    const calls = serve({
+      ...fullRoutes(),
+      'POST /dsh-upgrade/api/upgrade': () => streamResponse(['{"phase":"done","done":true}\n']),
+      'GET /dsh-restart/api/status': () => jsonResponse({ ok: true, health: true, port: 3080 }),
+      'POST /dsh-restart/api/precheck': () => {
+        streams.precheck = controlledStream()
+        return streams.precheck.response
+      },
+      'POST /dsh-restart/api/restart': () => jsonResponse({ ok: true }, 202),
+    })
+    await openPanel(document)
+    upgradeButton()?.click()
+    await waitFor(() => streams.precheck !== null)
+
+    // 升级/预检在途时关掉又打开：重启链握着旧 view，当前这张才是用户看到的。
+    closePanel()
+    await openPanel(document)
+    await waitFor(() => document.querySelector('[data-dshu-panel]') !== null)
+    streams.precheck?.push('{"done":true}\n')
+    streams.precheck?.close()
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-restart/api/restart').length === 1)
+    await waitFor(() => document.querySelector('[data-dshu-panel]') === null)
+    expect(restartState(document)?.error).toBeNull()
   })
 
   test('C 面板关着时预检失败，重开显示失败原因且不自动重跑预检', async () => {

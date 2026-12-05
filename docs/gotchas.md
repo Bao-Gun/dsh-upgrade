@@ -37,3 +37,5 @@
 - 升级成功的完成环什么时候退（2026-11-30）：不是打开面板确认就退，而是要点过重启（`runRestartChain` 的 POST restart 成功后 `markRestartDone`）。否则用户升级完但没重启，图标已经变回箭头，看起来「升级动作没完成图标却没了」。失败态仍按 acknowledged 退。
 - stroke-linecap:round 让 0% 的圆环出现一个点 → 没升级时圆环 12 点方向有个小圆点，看着像已有一点进度；进度圈是 circle + dasharray，0% 时 dashoffset=周长，零长度弧在 round 端帽下仍画出一个圆点 → percent 为 null / 0 时给 `.dshu-ring-fill` 加 `hidden`（`display:none`），不要只把 `dashoffset` 设成周长。
 - 重启预检出现两条状态栏（2026-11-30）：一条来自 `paintRestartProgress` 画进 `.dshu-progress`，一条来自 `runRestartChain` 的 `say()` 写进 `.dshu-notice`，内容都是「正在预检…」。本体路径还会被 `paintHostSession` 把升级历史行铺回来，叠更多行。现在重启链独占进度区：`running` 时不写 notice、`paintHostSession` 直接清空返回；进度文案统一走 `setRestartState → restoreSession → paintRestartProgress`。
+- 重启成功后界面上出现两条「正在重启…」、一条蓝底提示框加一条进度行 → 两条通道各画一次：`paintHostSession` 把本体历史行铺回 `.dshu-progress`，`applyRestartState` 又在底部 `.dshu-notice` 写 restart.detail → 把 restart 在途/成功时的状态统一交给 `paintRestartProgress` 画成一条 `.dshu-restart-line`，`applyRestartState` 成功分支不再写 notice，`paintHostSession` 在 `error === null` 时不铺历史行；测试同时断言进度行只有一条且 notice 为空。
+- 重启成功后弹窗还留着 → 升级/预检途中关掉面板又打开过，重启链握的是旧 view，`close(view)` 只关了那张已经不在的 → 成功分支改 `closePanel(view.doc)` 关当前活动面板；用可控预检流把「途中关掉→重开→预检完成→重启成功」做成用例钉住。

@@ -1170,7 +1170,8 @@ function paintRestartProgress(view: View): void {
   const previous = view.progress.querySelector('.dshu-restart-line')
   if (previous !== null) previous.remove()
   const restart = restartState(view.doc)
-  if (restart === null || !restart.running) return
+  // 成功后的「正在重启…」也走这条线：别再让底部 notice 画同一种状态的第二种样式。
+  if (restart === null || (restart.running === false && restart.error !== null)) return
   const line = element(
     view.doc,
     'div',
@@ -1202,7 +1203,8 @@ function applyRestartState(view: View): void {
     setNotice(view, '重启不可用：' + restart.error)
     return
   }
-  setNotice(view, restart.detail !== '' ? restart.detail : '正在重启…')
+  // 成功不改底部 notice：重启状态只在进度区那一条线上显示。
+  setNotice(view, '')
 }
 
 /** 重开面板时按会话快照把上一轮（本体或插件）的进度、结果与入口接回来。 */
@@ -1274,10 +1276,10 @@ function paintHostSession(view: View): void {
   const snapshot = sessionSnapshot(view.doc)
   if (snapshot === null || snapshot.kind !== 'host') return
   const doc = view.doc
-  // 重启链在途时进度区由 applyRestartState 独占：不能再把本体升级留下的历史行
-  // 铺回来，否则会和「正在预检…」叠成两条（关掉再打开也会复现）。
+  // 重启链在途或成功后，进度区只由 applyRestartState 画那一条：本体升级的历史行
+  // 铺回来会和「正在预检…／正在重启…」叠成两种样式（关掉再打开也会复现）。
   const restart = restartState(view.doc)
-  if (restart !== null && restart.running) {
+  if (restart !== null && restart.error === null) {
     view.progress.textContent = ''
     view.progress.hidden = true
     hideHostProgress(view)
@@ -1657,8 +1659,9 @@ async function runRestartChain(
   // 重启已经发出去：先把状态记进会话（重开面板能看到「正在重启」），再允许入口退成功环。
   setRestartState(view.doc, { running: false, stage: '重启', detail: successText, error: null })
   markRestartDone(view.doc)
-  // 服务马上要重启、页面随后会被重载：把面板收掉，不留一块点不动的残骸。
-  close(view)
+  // 服务马上要重启、页面随后会被重载：把当前面板收掉。
+  // 升级途中可能关掉又打开过，链握着的是旧 view；只 close(view) 会把用户正在看的新面板留下。
+  closePanel(view.doc)
 }
 
 async function continueToRestart(view: View, token: number, target: string): Promise<void> {
