@@ -58,6 +58,7 @@
 
 ## 行为约定
 
+- 默认通道跟随当前版本（`src/server/survey.ts`）：`includePrerelease` 不传时，当前是 rc / alpha 就把预发布算进候选，当前是稳定版就只看稳定通道；显式布尔两个方向都能覆盖默认。status 不传、check 与 agent 工具只在拿到显式布尔时才覆盖。面板的勾选框与下一次 check 都以服务端解析出的 `includePrerelease` 为准（`loadHost` 同步），不在前端另算一套。
 - engines 校验必须在备份之前（`src/server/upgrade.ts`）：顺序反了会先复制一份用不上的备份，再报 Node 不满足。
 - 安装前缀可写性也要在备份之前（`src/server/upgrade.ts`）：npm 全局安装会写三处 —— installDir、`<prefix>/lib/node_modules`、`<prefix>/bin`，按这个顺序第一个写不进去就报 `INSTALL_DIR_NOT_WRITABLE`。漏查 bin 会在 NAS 上晚失败 + 整轮回滚。消息固定两行：哪一处不可写 + `sudo npm i -g --prefix <prefix> @deepseek-ai/dsh@<target>`，版本号用本次 target（不是「latest」），面板靠 `.dshu-error` 的 `white-space:pre-line` 保住换行。不可写就当场失败，不尝试 `sudo -n`、不读密码、不改安装目录属主。
 - 安装前缀只从 installDir 反推（`src/server/npm.ts`），推不出来就 `INSTALL_FAILED`，绝不退回 npm 自己的 `prefix -g`（原因见 ADR-0005）。

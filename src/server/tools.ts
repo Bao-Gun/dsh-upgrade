@@ -66,7 +66,7 @@ const CHECK_PARAMETERS: Record<string, unknown> = {
   properties: {
     includePrerelease: {
       type: 'boolean',
-      description: '是否把 alpha / rc 这类预发布版也算作候选，默认 false',
+      description: '是否把 alpha / rc 这类预发布版也算作候选。不传时跟随当前版本通道：当前是预发布就默认算上，当前是稳定版就默认只看稳定通道',
     },
   },
   additionalProperties: false,
@@ -152,7 +152,7 @@ export async function dshUpgradeCheck(
   const survey: Survey = await surveyOf(
     host.version,
     registry.info,
-    input?.includePrerelease === true,
+    typeof input?.includePrerelease === 'boolean' ? input.includePrerelease : undefined,
     deps,
   )
 
@@ -272,8 +272,13 @@ function checkDefinition(deps: ResolvedToolDeps): ToolDefinitionLike {
       schema: CHECK_OUTPUT_SCHEMA,
       render: (_args, value) => [{ type: 'text', text: describeCheck(value as UpgradeCheckValue) }],
     },
-    execute: async (args) =>
-      dshUpgradeCheck({ includePrerelease: inputOf(args).includePrerelease === true }, deps),
+    execute: async (args) => {
+      const raw = inputOf(args).includePrerelease
+      return dshUpgradeCheck(
+        { includePrerelease: typeof raw === 'boolean' ? raw : undefined },
+        deps,
+      )
+    },
   }
 }
 

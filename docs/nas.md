@@ -101,3 +101,4 @@ dsh plugin --profile web add 'github:Bao-Gun/dsh-upgrade#ab4f8cd461cdf735b758385
 - 2026-11-30 修复重启预检状态下关闭再打开出现两条状态栏：重启链在途时独占进度区（`paintHostSession` 不铺历史行、`runRestartChain` 不再写底部 notice），只留 `paintRestartProgress` 的一条「正在预检…」。`lib/client.js` 同批重建。
 - 2026-11-30 发布 0.4.1：修复重启预检状态栏重复（关闭再打开面板出现两条「正在预检…」）。`lib/client.js` 同批构建。
 - 2026-12-05 修重启收尾两处：成功态「正在重启…」只在 `.dshu-restart-line` 一条线上画（不再同时写底部 notice），且 `closePanel(view.doc)` 关掉当前面板——升级途中重开过面板时旧 view 已失效。`lib/client.js` 同批重建；本机 link: 安装刷新页面即可生效。
+- 2026-12-14 默认通道跟随当前版本：装着 rc 的本体不勾「显示预发布版本」也能看到更新的 rc/alpha（`src/server/survey.ts` 三态解析，status/check/工具同口径）；`src/client/panel.ts` 的 `loadHost` 用服务端解析值同步勾选框。`lib/client.js` 与 `lib/index.js` 同批重建；重装或验收前照旧重算 sha256。

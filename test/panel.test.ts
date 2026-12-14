@@ -2332,6 +2332,31 @@ describe('重启进度存进会话：关掉再打开', () => {
 })
 
 describe('刷新与预发布开关', () => {
+  test('服务端默认跟随预发布通道时，勾选框同步勾上、重新检查也带着 true', async () => {
+    const calls = serve({
+      ...fullRoutes(),
+      'GET /dsh-upgrade/api/status': () =>
+        jsonResponse({ ...SURVEY_UPDATE, includePrerelease: true }),
+      'POST /dsh-upgrade/api/check': () =>
+        jsonResponse({ ...SURVEY_UPDATE, includePrerelease: true }),
+    })
+
+    await openPanel(document)
+    await waitFor(() => (hostSection()?.textContent ?? '').includes('0.2.3-alpha.2'))
+
+    const toggle = document.querySelector<HTMLInputElement>('.dshu-prerelease')
+    expect(toggle?.checked).toBe(true)
+
+    document.querySelector<HTMLButtonElement>('.dshu-refresh')?.click()
+    await waitFor(() => callsTo(calls, 'POST', '/dsh-upgrade/api/check').length === 1)
+    expect(callsTo(calls, 'POST', '/dsh-upgrade/api/check')[0]?.body).toEqual({
+      includePrerelease: true,
+      force: true,
+    })
+
+    closePanel()
+  })
+
   test('预发布开关用 POST check { includePrerelease: true } 重新渲染', async () => {
     const calls = serve({
       ...fullRoutes(),

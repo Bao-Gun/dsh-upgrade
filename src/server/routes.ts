@@ -164,7 +164,8 @@ function statusHandler(deps: ResolvedDeps): RouteHandler {
         deps.readHostInfo(),
         deps.fetchRegistry({ force: false }),
       ])
-      const survey = await surveyOf(host.version, registry.info, false, deps)
+      // 不传 includePrerelease：默认跟随当前版本通道（surveyOf 里解析）。
+      const survey = await surveyOf(host.version, registry.info, undefined, deps)
       // 磁盘上的 package.json 已是新版本、进程还是旧的（装完没重启）时，
       // target === current 会被误报成「已是最新」，这个标记才是真相。
       const restartRequired = await readRestartRequired(host.version)
@@ -191,7 +192,8 @@ function checkHandler(deps: ResolvedDeps): RouteHandler {
       respondJson(res, 400, { code: 'INVALID_BODY', message: '请求体必须是 JSON 对象' })
       return
     }
-    const includePrerelease = body.includePrerelease === true
+    // 只有显式布尔才覆盖默认；缺省 / 畸形值都走「跟随当前通道」。
+    const includePrerelease = typeof body.includePrerelease === 'boolean' ? body.includePrerelease : undefined
     const force = body.force === true
     try {
       const [host, registry] = await Promise.all([

@@ -1385,6 +1385,12 @@ async function loadHost(
     }
     const survey = normalizeSurvey(reply.body)
     view.survey = survey
+    // 服务端解析出的通道（默认跟随当前版本）才是真相：开关与下一次 check 都跟它走，
+    // 否则装着 rc 的本体首屏勾选框是空的、点「重新检查」还会把预发布候选关掉。
+    if (survey !== null) {
+      view.includePrerelease = survey.includePrerelease
+      view.prerelease.checked = survey.includePrerelease
+    }
     clearError(view)
     renderSurvey(view)
     emitState(view)

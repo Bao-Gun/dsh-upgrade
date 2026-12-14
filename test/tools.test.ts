@@ -115,15 +115,30 @@ function fakeToolsCtx(): {
 }
 
 describe('dshUpgradeCheck', () => {
-  test('稳定通道没有新版就留在当前版本，并把 alpha 被 Node 版本拦住这件事报出来', async () => {
+  test('不传 includePrerelease：当前是 rc 就默认跟随预发布通道，blocked 跟着目标', async () => {
     const value = await dshUpgradeCheck({}, fakeDeps())
 
     expect(value).toEqual({
       current: CURRENT,
       channels: { latest: OLD, next: CURRENT, alpha: ALPHA },
-      target: CURRENT,
+      target: ALPHA,
       blocked: { code: 'RUNTIME_UNSUPPORTED', message: expect.stringContaining(NODE) },
     })
+  })
+
+  test('显式 false 压过默认：当前是 rc 也只看稳定通道，但仍报出 alpha 被拦', async () => {
+    const value = await dshUpgradeCheck({ includePrerelease: false }, fakeDeps())
+
+    expect(value.target).toBe(CURRENT)
+    expect(value.blocked?.code).toBe('RUNTIME_UNSUPPORTED')
+  })
+
+  test('当前是稳定版时默认只看稳定通道', async () => {
+    const deps = fakeDeps({ readHostInfo: vi.fn(async () => ({ dir: HOST_DIR, version: OLD })) })
+    const value = await dshUpgradeCheck({}, deps)
+
+    expect(value.target).toBe(OLD)
+    expect(value.blocked?.code).toBe('RUNTIME_UNSUPPORTED')
   })
 
   test('includePrerelease 时目标就是被拦的 alpha，blocked 仍跟着它', async () => {

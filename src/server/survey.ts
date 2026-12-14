@@ -71,23 +71,27 @@ export async function enginesBlockedOf(
 }
 
 /**
- * 状态与 check 共用同一套判定：稳定通道优先；没有更新就留在当前版本。
+ * 状态与 check 共用同一套判定：没有更新就留在当前版本。
+ * includePrerelease 不传时跟随当前版本的通道：当前本身是 rc / alpha，
+ * 默认就把预发布算进候选（否则装着 rc 的人永远看不到更新的 rc）；
+ * 当前是稳定版则默认只看稳定通道。显式传值时以显式值为准。
  * blocked 说的是「比当前新的那个版本」被 engines 拦住，与 target 是否选中它无关，
  * 这样 includePrerelease=false 时页面仍能解释清为什么升级按钮不可点。
  */
 export async function surveyOf(
   current: string,
   info: RegistryInfo,
-  includePrerelease: boolean,
+  includePrerelease: boolean | undefined,
   deps: EnginesDeps,
 ): Promise<Survey> {
+  const resolved = includePrerelease ?? channelOf(current) !== 'stable'
   const channels = {
     latest: info.channels.latest ?? null,
     next: info.channels.next ?? null,
     alpha: info.channels.alpha ?? null,
   }
   const newer = newerVersions(info.versions, current)
-  const target = pickNewest(newer, { includePrerelease }) ?? current
+  const target = pickNewest(newer, { includePrerelease: resolved }) ?? current
   const probe = target !== current ? target : pickNewest(newer, { includePrerelease: true })
   const blocked = probe !== null && probe !== current ? await enginesBlockedOf(probe, deps) : undefined
 
@@ -109,7 +113,7 @@ export async function surveyOf(
     channels,
     target,
     ...(blocked === undefined ? {} : { blocked }),
-    includePrerelease,
+    includePrerelease: resolved,
     candidates,
   }
 }

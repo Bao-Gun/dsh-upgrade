@@ -223,9 +223,9 @@ describe('GET /status', () => {
     const body = jsonOf(state)
     expect(body.current).toBe(CURRENT)
     expect(body.channels).toEqual({ latest: '0.2.1', next: CURRENT, alpha: TARGET })
-    // 稳定通道没有比当前 rc 更新的版本 → 目标留在当前版本
-    expect(body.target).toBe(CURRENT)
-    expect(body.includePrerelease).toBe(false)
+    // 当前本身是 rc：默认跟随预发布通道，目标取更新的 alpha
+    expect(body.target).toBe(TARGET)
+    expect(body.includePrerelease).toBe(true)
     // 没升级过、没标记：正常状态就是不需要重启
     expect(body.restartRequired).toBe(false)
     // 比当前新的只有 alpha，而它的 engines 不满足本机 node → 报被拦原因
@@ -261,7 +261,9 @@ describe('GET /status', () => {
 
     expect(state.status).toBe(200)
     const body = jsonOf(state)
-    expect(body.target).toBe(CURRENT)
+    // 默认跟随预发布通道：registry 里还有更新的 alpha，target 是它；
+    // restartRequired 说的是「盘上已是 CURRENT、进程还旧」，与 target 无关。
+    expect(body.target).toBe(TARGET)
     expect(body.restartRequired).toBe(true)
   })
 
@@ -277,6 +279,30 @@ describe('GET /status', () => {
 })
 
 describe('POST /check', () => {
+  test('不传 includePrerelease：当前是 rc 就默认跟随预发布通道', async () => {
+    const route = setup(baseDeps())(CHECK_PATH)
+    const { res, state } = fakeRes()
+
+    await route.handler(request('POST', CHECK_PATH, { body: {} }), res)
+
+    expect(state.status).toBe(200)
+    const body = jsonOf(state)
+    expect(body.includePrerelease).toBe(true)
+    expect(body.target).toBe(TARGET)
+  })
+
+  test('显式 false 压过默认：当前是 rc 也只看稳定通道', async () => {
+    const route = setup(baseDeps())(CHECK_PATH)
+    const { res, state } = fakeRes()
+
+    await route.handler(request('POST', CHECK_PATH, { body: { includePrerelease: false } }), res)
+
+    expect(state.status).toBe(200)
+    const body = jsonOf(state)
+    expect(body.includePrerelease).toBe(false)
+    expect(body.target).toBe(CURRENT)
+  })
+
   test('includePrerelease 时目标取预发布版，且仍带 blocked', async () => {
     const route = setup(baseDeps())(CHECK_PATH)
     const { res, state } = fakeRes()
